@@ -1,7 +1,7 @@
 // End-to-end acceptance test for dist/manna.html (Milestone 3) using the preinstalled Playwright.
 // Usage: node web/build.mjs && node web/e2e.mjs [screenshot-dir]
 import { createRequire } from "node:module";
-import { mkdtempSync, writeFileSync, readFileSync, statSync } from "node:fs";
+import { copyFileSync, mkdtempSync, writeFileSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -236,6 +236,33 @@ const residue = await page.evaluate(async () => ({
   dom: document.body.innerText.includes("righteous"),
 }));
 assert.deepEqual(residue, { local: 0, session: 0, idb: 0, caches: 0, dom: false });
+
+// 8. Parity: three covers, the last one parity. Lose the JPEG; the study is rebuilt exactly.
+copyFileSync(join(work, "garden.png"), join(work, "garden-2.png"));
+await unlock(PASS);
+await page.click("[data-tab=relay]");
+await page.fill("#composeText", TEXT);
+await page.setInputFiles("#covers", [join(work, "garden.png"), join(work, "holiday.jpg"), join(work, "garden-2.png")]);
+await page.check("#parity");
+await page.click("#makeBtn");
+await page.waitForFunction(() => /^Done|safely holds|not survive|not a usable/.test(document.getElementById("composeLog").textContent), null, { timeout: 120000 });
+assert.match(await page.textContent("#outputs"), /part 1\/2.*part 2\/2.*parity/s);
+const kept = [];
+for (const link of await page.$$("#outputs a")) {
+  const [dl] = await Promise.all([page.waitForEvent("download"), link.click()]);
+  if (dl.suggestedFilename().endsWith(".jpg")) continue; // lost in transit
+  const path = join(work, `parity-${dl.suggestedFilename()}`);
+  await dl.saveAs(path);
+  kept.push(path);
+}
+await purge();
+await unlock(PASS);
+await page.setInputFiles("#files", kept);
+await page.waitForFunction(() => /carrier\(s\) opened/.test(document.getElementById("scanLog").textContent), null, { timeout: 60000 });
+assert.match(await page.textContent("#seriesList"), /100% Ready \(2\/2 carriers, chunk 2 rebuilt from parity\)/);
+await page.click("#seriesList button.primary");
+assert.equal(await page.evaluate("current.text"), TEXT);
+await purge();
 
 assert.deepEqual(external, [], "no network requests");
 assert.deepEqual(errors, [], "no page errors");

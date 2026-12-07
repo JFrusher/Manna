@@ -24,6 +24,9 @@ pub const TAG_LEN: usize = 16;
 /// Minimum authenticated pre-FEC frame size (`16 + 12 + 12 + 0 + 16 = 56` bytes).
 pub const MIN_AUTH_FRAME_LEN: usize = SALT_LEN + NONCE_LEN + ENC_HEADER_LEN + TAG_LEN;
 
+/// `EncHeader::flags` bit: the payload is stored as-is, without the text codec (parity chunks).
+pub const FLAG_RAW: u16 = 0x0001;
+
 /// 12-byte encrypted chunk metadata header (`ENC_HEADER` in `SPEC.md` Section 4.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EncHeader {
@@ -157,7 +160,7 @@ pub fn pack_frame_with_key(
     flags: u16,
     rs_config: RsConfig,
 ) -> Result<Vec<u8>, FrameError> {
-    let compressed = compress(dict, plaintext)?;
+    let compressed = if flags & FLAG_RAW != 0 { plaintext.to_vec() } else { compress(dict, plaintext)? };
     pack_compressed_with_key(
         &compressed,
         key,
@@ -286,7 +289,11 @@ fn unpack_auth_frame_with_key(
         return Err(FrameError::MalformedFrame);
     }
 
-    let plaintext = decompress(dict, compressed, DEFAULT_MAX_DECOMPRESS_BYTES)?;
+    let plaintext = if header.flags & FLAG_RAW != 0 {
+        compressed.to_vec()
+    } else {
+        decompress(dict, compressed, DEFAULT_MAX_DECOMPRESS_BYTES)?
+    };
     Ok(DecodedFrame {
         header,
         plaintext,

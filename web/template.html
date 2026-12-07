@@ -117,6 +117,7 @@ Plan the garden beds **before** March.</textarea>
     <p class="muted small">Write or paste Markdown. It is compressed, encrypted with the session key and split across the cover files you choose. JPEG photos survive messaging-app re-compression and voice memos survive MP3 or AAC transcoding (not Opus voice notes); PNG covers need lossless transfer (send as file).</p>
     <textarea id="composeText" aria-label="Text to relay" placeholder="# Title&#10;&#10;Text…"></textarea>
     <p><label>Cover files <input type="file" id="covers" multiple accept="image/png,image/jpeg,image/webp,image/bmp,audio/*,.wav,.mp3,.m4a"></label></p>
+    <p><label><input type="checkbox" id="parity"> Use the last cover as a parity file, so any one file can go missing</label></p>
     <div class="row" style="justify-content:flex-start"><button class="primary" id="makeBtn">Create carriers</button></div>
     <div class="log" id="composeLog" aria-live="polite"></div>
     <ul class="outputs" id="outputs"></ul>
@@ -164,10 +165,12 @@ class MannaCore {
   trainDict() { return this.take(this.e.manna_dict_train_default(this.lenPtr)); }
   loadDict(bytes) { const b = this.put(bytes); const h = this.e.manna_dict_load(b.p, b.n); this.drop(b); if (!h) throw new Error("dictionary rejected"); this.dict = h; }
   stegoKey(pass) { const b = this.put(pass); const k = this.take(this.e.manna_stego_key(b.p, b.n, 0, this.lenPtr)); this.drop(b); return k; }
-  pack(text, pass, series, idx, total, nsym) {
+  compress(text) { const t = this.put(text); const out = this.take(this.e.manna_compress(this.dict, t.p, t.n, this.lenPtr)); this.drop(t); if (!out) throw new Error("compression failed"); return out; }
+  decompress(bytes) { const b = this.put(bytes); const out = this.take(this.e.manna_decompress(this.dict, b.p, b.n, this.lenPtr)); this.drop(b); if (!out) throw new Error("decompression failed"); return out; }
+  pack(text, pass, series, idx, total, nsym, flags) {
     const salt = crypto.getRandomValues(new Uint8Array(16)), nonce = crypto.getRandomValues(new Uint8Array(12));
     const t = this.put(text), pw = this.put(pass), s = this.put(salt), no = this.put(nonce);
-    const out = this.take(this.e.manna_pack_frame(this.dict, t.p, t.n, pw.p, pw.n, s.p, no.p, series, idx, total, 0, nsym, 0, this.lenPtr));
+    const out = this.take(this.e.manna_pack_frame(this.dict, t.p, t.n, pw.p, pw.n, s.p, no.p, series, idx, total, flags, nsym, 0, this.lenPtr));
     this.drop(t, pw, s, no);
     if (!out) throw new Error("packing failed");
     return out;
@@ -226,6 +229,7 @@ class MannaCore {
   }
 }
 /* Carrier modes: frames for lossy JPEG use RS(255,191); lossless carriers RS(255,223). */
+const FLAG_RAW = 1; /* frame.rs FLAG_RAW: payload bypasses the text codec */
 const MODES = { png: { nsym: 32, image: 0 }, jpeg: { nsym: 64, image: 1 }, wav: { nsym: 32 } };
 function extractFrame(core, key, pass, carrier) {
   const m = MODES[carrier.kind];
@@ -318,10 +322,11 @@ function purge() {
   if (!S) return;
   for (const w of S.workers) w.terminate();
   S.pass.fill(0); S.key.fill(0); S.dict.fill(0);
-  for (const s of S.series.values()) for (const c of s.chunks.values()) c.fill(0);
+  for (const s of S.series.values()) { for (const c of s.chunks.values()) c.fill(0); s.parity?.fill(0); }
   S = null;
   for (const id of ["seriesList", "reader", "outputs", "scanLog", "composeLog", "hits"]) $(id).textContent = "";
   for (const id of ["composeText", "search", "files", "covers", "syncKey"]) $(id).value = "";
+  $("parity").checked = false;
   document.querySelectorAll(".pop").forEach((p) => p.remove());
   try { sessionStorage.clear(); } catch (_) {}
   $("readerView").classList.add("hidden");
@@ -475,7 +480,29 @@ function addChunk(h, text) {
   if (S.seen.has(`${h.series}/${h.idx}`)) return;
   S.seen.add(`${h.series}/${h.idx}`);
   if (!S.series.has(h.series)) S.series.set(h.series, { id: h.series, total: h.total, chunks: new Map() });
-  S.series.get(h.series).chunks.set(h.idx, text);
+  const s = S.series.get(h.series);
+  if (h.idx === h.total) s.parity = text; else s.chunks.set(h.idx, text);
+  if (s.parity && s.chunks.size === s.total - 1) restoreFromParity(s);
+}
+/* Parity chunk (idx == total, stored raw): u16 part count, u16 compressed length per part,
+   then the XOR of all parts' compressed streams. The codec is deterministic, so the
+   receiver re-compresses the parts it has and XORs them out to recover the missing one. */
+function parityPayload(parts) {
+  const streams = parts.map((p) => S.core.compress(p)), head = 2 + 2 * streams.length;
+  const out = new Uint8Array(head + Math.max(...streams.map((c) => c.length))), dv = new DataView(out.buffer);
+  dv.setUint16(0, streams.length);
+  streams.forEach((c, i) => { dv.setUint16(2 + 2 * i, c.length); c.forEach((b, j) => (out[head + j] ^= b)); });
+  return out;
+}
+function restoreFromParity(s) {
+  const dv = new DataView(s.parity.buffer, s.parity.byteOffset, s.parity.byteLength), head = 2 + 2 * s.total;
+  if (dv.getUint16(0) !== s.total) throw new Error("parity chunk does not match its series");
+  const lost = Array.from({ length: s.total }, (_, i) => i).find((i) => !s.chunks.has(i));
+  const x = s.parity.slice(head);
+  for (const text of s.chunks.values()) S.core.compress(text).forEach((b, j) => (x[j] ^= b));
+  s.chunks.set(lost, S.core.decompress(x.subarray(0, dv.getUint16(2 + 2 * lost))));
+  x.fill(0);
+  s.rebuilt = lost;
 }
 function seriesTitle(s) {
   const first = s.chunks.get(0);
@@ -493,7 +520,7 @@ function renderLibrary() {
     li.querySelector(".name").textContent = seriesTitle(s);
     li.querySelector(".state").textContent = missing.length
       ? `${pct}% (missing chunk ${missing.join(", ")} of ${s.total})`
-      : `100% Ready (${s.total}/${s.total} carriers)`;
+      : `100% Ready (${s.total}/${s.total} carriers${s.rebuilt === undefined ? "" : `, chunk ${s.rebuilt + 1} rebuilt from parity`})`;
     const meter = document.createElement("div");
     meter.className = "meter";
     meter.innerHTML = `<i style="width:${pct}%"></i>`;
@@ -583,12 +610,13 @@ $("reader").addEventListener("click", (e) => {
 document.addEventListener("click", (e) => { if (!e.target.closest(".pop")) document.querySelectorAll(".pop").forEach((p) => p.remove()); });
 
 /* ---------- relay (compose new carriers) ---------- */
-/* Splits text into `k` parts at whitespace nearest the equal-size cut points. */
-function splitText(text, k) {
-  const parts = [];
-  let start = 0;
-  for (let i = 1; i < k; i++) {
-    let cut = Math.round((text.length * i) / k);
+/* Splits text into one part per weight, sized in proportion, cutting at the next whitespace. */
+function splitText(text, weights) {
+  const parts = [], sum = weights.reduce((a, b) => a + b, 0);
+  let start = 0, acc = 0;
+  for (let i = 0; i < weights.length - 1; i++) {
+    acc += weights[i];
+    let cut = Math.max(start, Math.round((text.length * acc) / sum));
     while (cut < text.length && !/\s/.test(text[cut])) cut++;
     parts.push(text.slice(start, cut));
     start = cut;
@@ -675,28 +703,33 @@ $("makeBtn").onclick = async () => {
   if (!text.trim() || !covers.length) { log.textContent = "Add text and at least one cover file."; return; }
   $("makeBtn").disabled = true;
   try {
-    const parts = splitText(text, covers.length);
+    const parity = $("parity").checked, n = covers.length - parity;
+    if (parity && n < 1) throw new Error("A parity file needs at least two cover files.");
+    log.textContent = "Reading covers…";
+    const carriers = [];
+    for (const f of covers) carriers.push(await readCarrier(f, true));
+    /* Text is shared out by capacity; with parity, no part may outgrow the parity cover. */
+    const caps = carriers.map((c) => (c.kind === "wav" ? S.core.audioCapacity(c) : S.core.imageCapacity(MODES[c.kind].image, c)));
+    const parts = splitText(text, caps.slice(0, n).map((c) => (parity ? Math.min(c, caps[n]) : c))).map((p) => enc.encode(p));
+    const payloads = parity ? [...parts, parityPayload(parts)] : parts;
     const series = crypto.getRandomValues(new Uint32Array(1))[0];
     for (let i = 0; i < covers.length; i++) {
-      log.textContent = `Embedding part ${i + 1} of ${covers.length}…`;
-      const carrier = await readCarrier(covers[i], true);
-      const m = MODES[carrier.kind];
-      const frame = S.core.pack(enc.encode(parts[i]), S.pass, series, i, covers.length, m.nsym);
+      const label = i < n ? `part ${i + 1}/${n}` : "parity";
+      log.textContent = `Embedding ${label}…`;
+      const carrier = carriers[i], m = MODES[carrier.kind];
+      const frame = S.core.pack(payloads[i], S.pass, series, i, n, m.nsym, i < n ? 0 : FLAG_RAW);
       if (carrier.kind !== "wav") for (let p = 3; p < carrier.data.length; p += 4) carrier.data[p] = 255;
       const status = carrier.kind === "wav" ? S.core.audioEmbed(S.key, carrier, frame) : S.core.imageEmbed(m.image, S.key, carrier, frame);
-      if (status === 1) {
-        const cap = carrier.kind === "wav" ? S.core.audioCapacity(carrier) : S.core.imageCapacity(m.image, carrier);
-        throw new Error(`“${covers[i].name}” safely holds ${cap} B but part ${i + 1} needs ${frame.length} B. Choose a larger cover or add another file.`);
-      }
+      if (status === 1) throw new Error(`“${covers[i].name}” safely holds ${caps[i]} B but the ${label} needs ${frame.length} B. Choose a larger cover or add another file.`);
       if (status !== 0) throw new Error(`“${covers[i].name}” is not a usable cover.`);
       const blob = carrier.kind === "wav" ? writeWav(carrier) : await encodeImage(carrier, carrier.kind);
-      /* Self-check: the saved file must decode back to this exact part. */
+      /* Self-check: the saved file must decode back to this exact payload. */
       const back = extractFrame(S.core, S.key, S.pass, await readCarrier(blob));
-      if (!back || dec.decode(back.text) !== parts[i]) throw new Error(`“${covers[i].name}” did not survive encoding in this browser; try a PNG or larger photo.`);
+      if (!back || back.text.length !== payloads[i].length || back.text.some((b, j) => b !== payloads[i][j])) throw new Error(`“${covers[i].name}” did not survive encoding in this browser; try a PNG or larger photo.`);
       const name = coverName(carrier.kind), li = document.createElement("li"), a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download = a.textContent = name;
-      li.append(a, ` — part ${i + 1}/${covers.length}, ${frame.length} B payload`);
+      li.append(a, ` — ${label}, ${frame.length} B payload`);
       $("outputs").append(li);
     }
     log.textContent = `Done. ${covers.length} carrier(s) ready to save.`;

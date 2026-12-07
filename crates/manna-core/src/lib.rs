@@ -26,7 +26,7 @@ pub use crypto::{aead_decrypt, aead_encrypt, derive_key, CryptoError, DerivedKey
 pub use dict::{StaticDict, CANONICAL_BOOKS, DEFAULT_BPE_COUNT, MAX_DICT_BYTES};
 pub use frame::{
     pack_compressed_with_key, pack_frame, pack_frame_with_key, recover_fec_layer, unpack_frame,
-    unpack_frame_with_key, DecodedFrame, EncHeader, FrameError, MIN_AUTH_FRAME_LEN, NONCE_LEN,
+    unpack_frame_with_key, DecodedFrame, EncHeader, FrameError, FLAG_RAW, MIN_AUTH_FRAME_LEN, NONCE_LEN,
     SALT_LEN,
 };
 pub use huffman::{build_code_lengths, CanonicalHuffman, MAX_CODE_BITS};
