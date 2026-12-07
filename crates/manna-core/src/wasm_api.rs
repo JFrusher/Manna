@@ -372,6 +372,9 @@ pub unsafe extern "C" fn manna_image_extract(
 /// `pcm_ptr` must point to `samples` i16 values.
 #[no_mangle]
 pub unsafe extern "C" fn manna_audio_capacity(pcm_ptr: *const i16, samples: usize, channels: u16, rate: u32) -> i32 {
+    if !pcm_ptr.is_aligned() {
+        return -1;
+    }
     let pcm = slice::from_raw_parts(pcm_ptr, samples);
     dsss::capacity_bits(pcm, channels, rate).map_or(-1, |b| (b / 8) as i32)
 }
@@ -390,6 +393,10 @@ pub unsafe extern "C" fn manna_audio_embed(
     payload_ptr: *const u8,
     payload_len: usize,
 ) -> i32 {
+    // `manna_alloc` buffers are byte buffers; i16 views need 2-byte alignment (dlmalloc gives 8).
+    if !pcm_ptr.is_aligned() {
+        return 2;
+    }
     let key = stego_key_arg(key_ptr);
     let pcm = slice::from_raw_parts_mut(pcm_ptr, samples);
     let payload = slice::from_raw_parts(payload_ptr, payload_len);
@@ -409,6 +416,9 @@ pub unsafe extern "C" fn manna_audio_extract(
     rate: u32,
     out_len: *mut usize,
 ) -> *mut u8 {
+    if !pcm_ptr.is_aligned() {
+        return core::ptr::null_mut();
+    }
     let key = stego_key_arg(key_ptr);
     let pcm = slice::from_raw_parts(pcm_ptr, samples);
     dsss::extract(&key, pcm, channels, rate).map_or(core::ptr::null_mut(), |v| export_vec(v, out_len))

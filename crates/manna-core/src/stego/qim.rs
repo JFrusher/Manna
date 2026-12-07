@@ -45,7 +45,7 @@ struct Grid {
 
 fn grid(rgba: &[u8], width: u32, height: u32) -> Result<Grid, StegoError> {
     let (w, h) = (width as usize, height as usize);
-    if w < 8 || h < 8 || rgba.len() != w * h * 4 {
+    if w < 8 || h < 8 || rgba.len() as u64 != width as u64 * height as u64 * 4 {
         return Err(StegoError::InvalidCarrier);
     }
     Ok(Grid { width: w, blocks_x: w / 8, blocks: (w / 8) * (h / 8) })

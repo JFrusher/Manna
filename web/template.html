@@ -380,7 +380,7 @@ async function readCarrier(file, asCover = false) {
     return { kind: "png", ...img };
   }
   const kind = buf[0] === 0xff && buf[1] === 0xd8 ? "jpeg" : "png";
-  const camera = kind === "jpeg" ? coverCamera(buf) : {};
+  const camera = asCover && kind === "jpeg" ? coverCamera(buf) : {};
   const bmp = await createImageBitmap(new Blob([buf]), { premultiplyAlpha: "none", colorSpaceConversion: "none" });
   const cv = new OffscreenCanvas(bmp.width, bmp.height);
   const ctx = cv.getContext("2d", { willReadFrequently: true });
@@ -627,7 +627,11 @@ function splitText(text, weights) {
 const coverName = (kind) => ({ wav: "memo", png: "IMG", jpeg: "IMG" }[kind]) + `_${1000 + Math.floor(Math.random() * 9000)}.` + ({ wav: "wav", png: "png", jpeg: "jpg" }[kind]);
 /* ---------- neutral EXIF ---------- */
 /* Make/Model from the cover's EXIF (no GPS, serials, software or dates are ever read). */
+/* Make/Model from the cover's EXIF; a malformed EXIF block simply has no camera. */
 function coverCamera(jpeg) {
+  try { return readCamera(jpeg); } catch (e) { if (e instanceof RangeError) return {}; throw e; }
+}
+function readCamera(jpeg) {
   for (let o = 2; o + 4 < jpeg.length && jpeg[o] === 0xff; ) {
     const marker = jpeg[o + 1], len = (jpeg[o + 2] << 8) | jpeg[o + 3];
     if (marker === 0xe1 && tag(jpeg, o + 4) === "Exif") {

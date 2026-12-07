@@ -19,7 +19,7 @@ pub const MAX_BITS_PER_IMAGE_PIXEL: f64 = 0.15;
 const TAG: &[u8] = b"manna-lsb-v1";
 
 fn validate(rgba: &[u8], width: u32, height: u32) -> Result<(), StegoError> {
-    if width < 3 || height < 3 || rgba.len() != width as usize * height as usize * 4 {
+    if width < 3 || height < 3 || rgba.len() as u64 != width as u64 * height as u64 * 4 {
         return Err(StegoError::InvalidCarrier);
     }
     Ok(())

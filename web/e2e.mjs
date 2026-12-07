@@ -171,7 +171,9 @@ const recompressed = await page.evaluate(async (bytes) => {
   cv.getContext("2d").drawImage(bmp, 0, 0);
   return Array.from(new Uint8Array(await (await cv.convertToBlob({ type: "image/jpeg", quality: 0.75 })).arrayBuffer()));
 }, Array.from(readFileSync(jpgPath)));
-writeFileSync(jpgPath, Buffer.from(recompressed));
+// ...and leaves a broken EXIF block behind (IFD0 offset past the segment): still readable.
+const brokenExif = Buffer.from([0xff, 0xe1, 0, 16, ...Buffer.from("Exif\0\0"), 0x4d, 0x4d, 0, 42, 0, 0, 0x10, 0]);
+writeFileSync(jpgPath, Buffer.concat([Buffer.from(recompressed).subarray(0, 2), brokenExif, Buffer.from(recompressed).subarray(2)]));
 
 // 3b. The voice memo is transcoded to MP3 128k on the way (decoded length differs from the WAV).
 const wavPath = carriers.find((p) => p.endsWith(".wav"));
