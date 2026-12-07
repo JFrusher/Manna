@@ -1,6 +1,7 @@
 //! `manna-core`: `#![no_std]`-compatible compression, Argon2id/ChaCha20-Poly1305
 //! authenticated framing, and systematic Reed-Solomon FEC library.
-//! `no_std` builds (`--no-default-features`) must supply a `#[global_allocator]`.
+//! `no_std` builds (`--no-default-features`) must supply a `#[global_allocator]`; the
+//! steganography engines (`stego`) need `std` floating-point maths and are omitted there.
 
 #![cfg_attr(not(feature = "std"), no_std)]
 
@@ -16,6 +17,7 @@ pub mod gf256;
 pub mod huffman;
 pub mod png;
 pub mod rs;
+#[cfg(feature = "std")]
 pub mod stego;
 pub mod tokenizer;
 pub mod wasm_api;
@@ -31,4 +33,5 @@ pub use frame::{
 };
 pub use huffman::{build_code_lengths, CanonicalHuffman, MAX_CODE_BITS};
 pub use rs::{ReedSolomon, RsConfig, RsError};
+#[cfg(feature = "std")]
 pub use stego::{derive_stego_key, StegoError};

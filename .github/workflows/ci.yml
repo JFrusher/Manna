@@ -28,6 +28,8 @@ jobs:
 
       - name: Rust tests
         run: cargo test --release --workspace
+      - name: no_std build (codec, crypto, FEC)
+        run: cargo rustc -p manna-core --no-default-features --lib --crate-type rlib --target wasm32-unknown-unknown
 
       - name: Build single-file bundle
         run: node web/build.mjs

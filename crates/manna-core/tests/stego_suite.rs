@@ -204,3 +204,28 @@ fn wav_dsss_stereo_uses_channel_zero_only_and_rejects_low_rates() {
     assert_eq!(dsss::extract(&key(PASS), &stego, 2, rate).unwrap(), payload);
     assert_eq!(dsss::capacity_bits(&mono, 1, 8_000), Err(StegoError::InvalidCarrier));
 }
+
+/// Clipping can flip the realised projection; embedding must not report success for a
+/// carrier whose bits do not read back.
+#[test]
+fn wav_dsss_never_reports_success_for_unreadable_clipped_audio() {
+    let payload = [0x5a, 0xc3, 0x11, 0x80];
+    let (mut ok, mut refused, mut silent_loss) = (0, 0, 0);
+    for k in 0..16u8 {
+        let key = manna_core::DerivedKey::from_bytes([k; 32]);
+        // Alternate: constant full scale, and voice driven 8x into hard clipping.
+        let mut pcm: Vec<i16> = if k % 2 == 0 {
+            vec![i16::MAX; 44_100 * 2]
+        } else {
+            voice(44_100, 2).iter().map(|&v| (v as i32 * 8).clamp(-32768, 32767) as i16).collect()
+        };
+        match dsss::embed(&key, &mut pcm, 1, 44_100, &payload) {
+            Err(_) => refused += 1,
+            Ok(()) if dsss::extract(&key, &pcm, 1, 44_100).ok().as_deref() == Some(&payload[..]) => ok += 1,
+            Ok(()) => silent_loss += 1,
+        }
+    }
+    println!("[DSSS clipped] 16 keys: {ok} ok, {refused} refused, {silent_loss} silent loss");
+    assert_eq!(silent_loss, 0);
+}
+

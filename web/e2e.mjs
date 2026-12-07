@@ -28,7 +28,7 @@ Paul opens with the gospel "promised beforehand through his prophets in the holy
 ## Questions for discussion
 
 - How does Rom 1:17 shape the argument of chapters 3 and 4?
-- Compare Rom 8:28 with Gen 50:20.
+- Compare Rom 8:28 with Gen 50:20 (faith & works).
 - What does "according to the Scriptures" mean in 1 Cor 15:3?
 
 ${"Grace and peace to you from God our Father and the Lord Jesus Christ. ".repeat(30)}
@@ -136,6 +136,11 @@ async function purge() {
 // 2. Relay: split the study across three different carrier types.
 await unlock(PASS);
 await page.click("[data-tab=relay]");
+await page.fill("#composeText", "Amen");
+await page.setInputFiles("#covers", [join(work, "garden.png"), join(work, "holiday.jpg")]);
+await page.click("#makeBtn");
+await page.waitForFunction(() => /too short|^Done/.test(document.getElementById("composeLog").textContent), null, { timeout: 60000 });
+assert.match(await page.textContent("#composeLog"), /too short to split across 2 cover/);
 await page.fill("#composeText", TEXT);
 await page.setInputFiles("#covers", [join(work, "garden.png"), join(work, "holiday.jpg"), join(work, "note.wav")]);
 await page.click("#makeBtn");
@@ -217,6 +222,11 @@ assert.ok(read.includes("The righteous shall live by faith"));
 assert.ok(read.includes("All Scripture is breathed out by God"));
 await page.fill("#search", "grace and peace");
 assert.equal(await page.textContent("#hits"), "30 matches");
+await page.fill("#search", "amp"); // must not match inside the escaped "&amp;"
+assert.equal(await page.textContent("#hits"), "0 matches");
+await page.fill("#search", "&");
+assert.equal(await page.textContent("#hits"), "1 match");
+assert.ok((await page.textContent("#reader")).includes("(faith & works)"));
 await page.fill("#search", "");
 await page.click('.cite:text("Rom 8:28")');
 assert.match(await page.textContent(".pop"), /Rom 8:28 — cited in 2 passages/);

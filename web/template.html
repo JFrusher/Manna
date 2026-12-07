@@ -324,7 +324,9 @@ function purge() {
   S.pass.fill(0); S.key.fill(0); S.dict.fill(0);
   for (const s of S.series.values()) { for (const c of s.chunks.values()) c.fill(0); s.parity?.fill(0); }
   S = null;
-  for (const id of ["seriesList", "reader", "outputs", "scanLog", "composeLog", "hits"]) $(id).textContent = "";
+  current = null;
+  clearOutputs();
+  for (const id of ["seriesList", "reader", "scanLog", "composeLog", "hits"]) $(id).textContent = "";
   for (const id of ["composeText", "search", "files", "covers", "syncKey"]) $(id).value = "";
   $("parity").checked = false;
   document.querySelectorAll(".pop").forEach((p) => p.remove());
@@ -419,18 +421,20 @@ function writeWav({ channels, rate, pcm }) {
 }
 
 /* ---------- worker pool ---------- */
-async function ensureWorkers() {
-  if (S.workers.length) return;
+/* One pool per session. Workers are registered before init so Purge always terminates them. */
+function ensureWorkers() { return (S.pool ??= startWorkers(S)); }
+async function startWorkers(sess) {
   const src = $("core-src").textContent + "\n" + $("worker-src").textContent;
   const url = URL.createObjectURL(new Blob([src], { type: "text/javascript" }));
   const n = Math.max(1, Math.min(4, navigator.hardwareConcurrency || 2));
+  sess.idle = [];
   await Promise.all(Array.from({ length: n }, () => new Promise((res) => {
     const w = new Worker(url);
-    w.onmessage = ({ data }) => (data.type === "ready" ? (S.workers.push(w), res()) : onResult(w, data));
-    w.postMessage({ type: "init", module: S.module, dict: S.dict, pass: S.pass });
+    sess.workers.push(w);
+    w.onmessage = ({ data }) => (data.type === "ready" ? (sess.idle.push(w), res()) : onResult(w, data));
+    w.postMessage({ type: "init", module: sess.module, dict: sess.dict, pass: sess.pass });
   })));
   URL.revokeObjectURL(url);
-  S.idle = [...S.workers];
 }
 const pending = new Map();
 let nextId = 1;
@@ -461,18 +465,23 @@ function onResult(w, data) {
 async function ingest(files) {
   if (!files.length) return;
   $("scanLog").textContent = `Scanning ${files.length} file(s)…`;
+  const sess = S;
   await ensureWorkers();
   let found = 0, empty = 0, unreadable = 0;
-  await Promise.all([...files].map(async (f) => {
-    let carrier;
-    try { carrier = await readCarrier(f); } catch (_) { unreadable++; return; }
-    const r = S && (await scan(carrier));
-    if (!S) return;
-    if (!r) { empty++; return; }
-    found++;
-    addChunk(r.header, r.text);
+  /* One decoder per worker: decoded carriers never pile up ahead of the scanners. */
+  const list = [...files];
+  await Promise.all(sess.workers.map(async () => {
+    for (let f; S === sess && (f = list.shift()); ) {
+      let carrier;
+      try { carrier = await readCarrier(f); } catch (_) { unreadable++; continue; }
+      const r = S === sess && (await scan(carrier));
+      if (S !== sess) return;
+      if (!r) { empty++; continue; }
+      found++;
+      addChunk(r.header, r.text);
+    }
   }));
-  if (!S) return;
+  if (S !== sess) return;
   $("scanLog").textContent = `${found} carrier(s) opened · ${empty} with nothing for this key` + (unreadable ? ` · ${unreadable} unreadable` : "");
   renderLibrary();
 }
@@ -557,15 +566,29 @@ function openReader(s) {
   renderReader("");
   scrollTo(0, 0);
 }
-function renderReader(q) {
-  const re = q ? new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi") : null;
+/* Marks matches in rendered text nodes, so entities and markup are never searched. */
+function highlight(root, re) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
   let hits = 0;
-  const wrap = (html) => {
-    let out = html.replace(CITE, (m, b, c, v) => `<a href="#" class="cite" data-ref="${esc(citeKey(b, c, v))}">${m}</a>`);
-    if (re) out = out.replace(/(<[^>]+>)|([^<]+)/g, (m, tag, txt) => tag || txt.replace(re, (x) => (hits++, `<mark>${x}</mark>`)));
-    return out;
-  };
+  for (const node of nodes) {
+    const parts = node.data.split(re); // capture group: odd indices are matches
+    if (parts.length === 1) continue;
+    const frag = document.createDocumentFragment();
+    parts.forEach((t, i) => {
+      if (i % 2) { const m = document.createElement("mark"); m.textContent = t; frag.append(m); hits++; }
+      else if (t) frag.append(t);
+    });
+    node.replaceWith(frag);
+  }
+  return hits;
+}
+function renderReader(q) {
+  const re = q ? new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi") : null;
+  let hits = 0;
+  const wrap = (html) => html.replace(CITE, (m, b, c, v) => `<a href="#" class="cite" data-ref="${esc(citeKey(b, c, v))}">${m}</a>`);
   $("reader").innerHTML = markdown(current.text, wrap);
+  if (re) hits = highlight($("reader"), re);
   $("hits").textContent = re ? `${hits} match${hits === 1 ? "" : "es"}` : "";
   $("reader").querySelector("mark")?.scrollIntoView({ block: "center" });
 }
@@ -701,9 +724,13 @@ async function encodeImage(img, kind) {
   cv.getContext("2d").putImageData(new ImageData(img.data, img.width, img.height), 0, 0);
   return withExif(await cv.convertToBlob({ type: "image/jpeg", quality: 0.95 }), img.width, img.height, img.camera);
 }
-$("makeBtn").onclick = async () => {
-  const text = $("composeText").value, covers = [...$("covers").files], log = $("composeLog");
+function clearOutputs() {
+  for (const a of $("outputs").querySelectorAll("a")) URL.revokeObjectURL(a.href);
   $("outputs").textContent = "";
+}
+$("makeBtn").onclick = async () => {
+  const text = $("composeText").value, covers = [...$("covers").files], log = $("composeLog"), sess = S;
+  clearOutputs();
   if (!text.trim() || !covers.length) { log.textContent = "Add text and at least one cover file."; return; }
   $("makeBtn").disabled = true;
   try {
@@ -711,24 +738,30 @@ $("makeBtn").onclick = async () => {
     if (parity && n < 1) throw new Error("A parity file needs at least two cover files.");
     log.textContent = "Reading covers…";
     const carriers = [];
-    for (const f of covers) carriers.push(await readCarrier(f, true));
+    for (const f of covers) {
+      carriers.push(await readCarrier(f, true));
+      if (S !== sess) return; /* purged while reading: drop this composition */
+    }
     /* Text is shared out by capacity; with parity, no part may outgrow the parity cover. */
-    const caps = carriers.map((c) => (c.kind === "wav" ? S.core.audioCapacity(c) : S.core.imageCapacity(MODES[c.kind].image, c)));
+    const caps = carriers.map((c) => (c.kind === "wav" ? sess.core.audioCapacity(c) : sess.core.imageCapacity(MODES[c.kind].image, c)));
     const parts = splitText(text, caps.slice(0, n).map((c) => (parity ? Math.min(c, caps[n]) : c))).map((p) => enc.encode(p));
+    if (parts.some((p) => !p.length)) throw new Error(`The text is too short to split across ${n} cover(s). Use fewer covers.`);
     const payloads = parity ? [...parts, parityPayload(parts)] : parts;
     const series = crypto.getRandomValues(new Uint32Array(1))[0];
     for (let i = 0; i < covers.length; i++) {
       const label = i < n ? `part ${i + 1}/${n}` : "parity";
       log.textContent = `Embedding ${label}…`;
       const carrier = carriers[i], m = MODES[carrier.kind];
-      const frame = S.core.pack(payloads[i], S.pass, series, i, n, m.nsym, i < n ? 0 : FLAG_RAW);
+      const frame = sess.core.pack(payloads[i], sess.pass, series, i, n, m.nsym, i < n ? 0 : FLAG_RAW);
       if (carrier.kind !== "wav") for (let p = 3; p < carrier.data.length; p += 4) carrier.data[p] = 255;
-      const status = carrier.kind === "wav" ? S.core.audioEmbed(S.key, carrier, frame) : S.core.imageEmbed(m.image, S.key, carrier, frame);
+      const status = carrier.kind === "wav" ? sess.core.audioEmbed(sess.key, carrier, frame) : sess.core.imageEmbed(m.image, sess.key, carrier, frame);
       if (status === 1) throw new Error(`“${covers[i].name}” safely holds ${caps[i]} B but the ${label} needs ${frame.length} B. Choose a larger cover or add another file.`);
       if (status !== 0) throw new Error(`“${covers[i].name}” is not a usable cover.`);
       const blob = carrier.kind === "wav" ? writeWav(carrier) : await encodeImage(carrier, carrier.kind);
+      const reread = S === sess && (await readCarrier(blob));
+      if (S !== sess) return;
       /* Self-check: the saved file must decode back to this exact payload. */
-      const back = extractFrame(S.core, S.key, S.pass, await readCarrier(blob));
+      const back = extractFrame(sess.core, sess.key, sess.pass, reread);
       if (!back || back.text.length !== payloads[i].length || back.text.some((b, j) => b !== payloads[i][j])) throw new Error(`“${covers[i].name}” did not survive encoding in this browser; try a PNG or larger photo.`);
       const name = coverName(carrier.kind), li = document.createElement("li"), a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
@@ -738,7 +771,7 @@ $("makeBtn").onclick = async () => {
     }
     log.textContent = `Done. ${covers.length} carrier(s) ready to save.`;
   } catch (err) {
-    log.textContent = err.message;
+    if (S === sess) log.textContent = err.message;
   } finally {
     $("makeBtn").disabled = false;
   }
