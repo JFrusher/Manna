@@ -36,3 +36,6 @@ Thumbs.db
 /bench_out/
 /test_artifacts/
 *.mn.out
+# Node (CI installs Playwright locally)
+node_modules/
+package-lock.json
