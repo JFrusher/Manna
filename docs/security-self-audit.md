@@ -34,6 +34,23 @@ Everything that handles bytes from outside the app, or keys:
 | 2 | LSB/QIM length checks compute `width * height * 4` in `usize`, which wraps on wasm32. Inconsistent dimensions could then pass the check and panic on indexing (a bounds-checked trap, not memory corruption). | By arithmetic: w = 65,536, h = 16,385 wraps to 262,144. It cannot be reached from files: PNG is capped at 64 MP and canvas dimensions come from the browser. | Low | Fixed: the check is done in `u64`. |
 | 3 | The i16 PCM entry points cast a `manna_alloc` byte buffer to `*const i16`. That relies on an allocator guarantee nobody wrote down. | 5,000 mixed alloc/free calls in the built module: 0 misaligned pointers (dlmalloc returns 8-byte alignment). It does not happen today. | Low (latent) | Fixed: misaligned pointers return the *invalid* status. |
 
+## Missed by this audit, found by automated review (CodeRabbit)
+
+Each of these was reproduced before it was fixed:
+
+- **Plaintext residue.** After packing, the compressed stream remained in WASM memory. It can be decoded with the public dictionary alone. A memory search found it, and it is gone after zeroizing.
+- **Open document survived Purge.** It was still referenced in the reader's state. Purge now drops the reference.
+- **Worker pool race.** Concurrent scans spawned two pools: 8 workers on 4 cores. Workers that were still initialising when Purge ran were not terminated. Workers are now registered before their init starts.
+- **Purged sessions kept running.** A Relay or scan that was still running when Purge happened could continue into the next session. Both now stop when their session is gone.
+- **Search inside escaped entities.** Searching "amp" matched inside the escaped `&amp;` and corrupted the displayed text. Search now runs on rendered text nodes.
+- **`no_std` build.** It failed to compile.
+- **Lower-severity items:**
+  - Decoding of selected files was unbounded.
+  - Object URLs for output files were never revoked.
+  - Short text spread over several covers produced empty parts.
+
+One claim did not reproduce on the current code: DSSS clipping. It was tested with 16 keys on full-scale and hard-clipped audio, and the test is kept as a regression guard.
+
 ## Checked, no defect found
 
 - **Reader HTML.** All decrypted text is escaped before any tag is inserted. The only tags added afterwards are fixed (`strong`, `em`, `mark`, `a.cite`), and the citation pattern matches only letters, digits, spaces, `:` and `-`. This matters because the single-file CSP must allow `'unsafe-inline'` scripts.
