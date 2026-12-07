@@ -106,17 +106,17 @@ Plan the garden beds **before** March.</textarea>
 
   <main id="library">
     <div class="drop" id="drop">
-      <p><strong>Open carriers</strong> <span class="muted">— photos (PNG, JPEG) or voice memos (WAV)</span></p>
-      <input type="file" id="files" multiple accept="image/png,image/jpeg,image/webp,image/bmp,audio/wav,audio/x-wav,.wav">
+      <p><strong>Open carriers</strong> <span class="muted">— photos (PNG, JPEG) or voice memos (WAV, MP3, M4A)</span></p>
+      <input type="file" id="files" multiple accept="image/png,image/jpeg,image/webp,image/bmp,audio/*,.wav,.mp3,.m4a">
     </div>
     <div class="log" id="scanLog" aria-live="polite"></div>
     <ul class="series" id="seriesList"></ul>
   </main>
 
   <main id="relay" class="hidden compose">
-    <p class="muted small">Write or paste Markdown. It is compressed, encrypted with the session key and split across the cover files you choose. JPEG covers survive messaging-app re-compression; PNG and WAV covers need lossless transfer (send as file).</p>
+    <p class="muted small">Write or paste Markdown. It is compressed, encrypted with the session key and split across the cover files you choose. JPEG photos survive messaging-app re-compression and voice memos survive MP3 or AAC transcoding (not Opus voice notes); PNG covers need lossless transfer (send as file).</p>
     <textarea id="composeText" aria-label="Text to relay" placeholder="# Title&#10;&#10;Text…"></textarea>
-    <p><label>Cover files <input type="file" id="covers" multiple accept="image/png,image/jpeg,image/webp,image/bmp,audio/wav,audio/x-wav,.wav"></label></p>
+    <p><label>Cover files <input type="file" id="covers" multiple accept="image/png,image/jpeg,image/webp,image/bmp,audio/*,.wav,.mp3,.m4a"></label></p>
     <div class="row" style="justify-content:flex-start"><button class="primary" id="makeBtn">Create carriers</button></div>
     <div class="log" id="composeLog" aria-live="polite"></div>
     <ul class="outputs" id="outputs"></ul>
@@ -350,9 +350,25 @@ function showTab(tab) {
 document.querySelectorAll("[role=tab]").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
 
 /* ---------- carrier decoding ---------- */
-async function readCarrier(file) {
+/* Audio covers are always re-sampled to 48 kHz so a transcoded carrier decodes on the same grid. */
+const AUDIO_RATE = 48000;
+const tag = (buf, at) => String.fromCharCode(...buf.subarray(at, at + 4));
+const isAudioFile = (file) => file.type.startsWith("audio/") || /\.(mp3|m4a|aac|ogg|opus|flac|wav)$/i.test(file.name || "");
+async function decodeAudio(buf) {
+  const ab = await new OfflineAudioContext(1, 1, AUDIO_RATE).decodeAudioData(buf.slice().buffer);
+  const channels = Math.min(2, ab.numberOfChannels), pcm = new Int16Array(ab.length * channels);
+  for (let c = 0; c < channels; c++) {
+    const data = ab.getChannelData(c);
+    for (let i = 0; i < ab.length; i++) pcm[i * channels + c] = Math.max(-32768, Math.min(32767, Math.round(data[i] * 32768)));
+  }
+  return { kind: "wav", channels, rate: AUDIO_RATE, pcm };
+}
+/* `asCover`: a cover to embed into (audio is re-sampled); otherwise a carrier to read exactly. */
+async function readCarrier(file, asCover = false) {
   const buf = new Uint8Array(await file.arrayBuffer());
-  if (buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46) return { kind: "wav", ...parseWav(buf) };
+  const wav = tag(buf, 0) === "RIFF" && tag(buf, 8) === "WAVE";
+  if (wav && !asCover) return { kind: "wav", ...parseWav(buf) };
+  if (wav || isAudioFile(file)) return decodeAudio(buf);
   if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
     const img = S.core.pngDecode(buf);
     if (!img) throw new Error("unsupported PNG (16-bit or interlaced)");
@@ -596,7 +612,7 @@ $("makeBtn").onclick = async () => {
     const series = crypto.getRandomValues(new Uint32Array(1))[0];
     for (let i = 0; i < covers.length; i++) {
       log.textContent = `Embedding part ${i + 1} of ${covers.length}…`;
-      const carrier = await readCarrier(covers[i]);
+      const carrier = await readCarrier(covers[i], true);
       const m = MODES[carrier.kind];
       const frame = S.core.pack(enc.encode(parts[i]), S.pass, series, i, covers.length, m.nsym);
       if (carrier.kind !== "wav") for (let p = 3; p < carrier.data.length; p += 4) carrier.data[p] = 255;

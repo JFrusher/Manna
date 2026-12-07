@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 
 // require() honours NODE_PATH, so a globally installed Playwright works without a package.json.
 const { chromium } = createRequire(import.meta.url)("playwright");
@@ -131,6 +132,12 @@ const recompressed = await page.evaluate(async (bytes) => {
   return Array.from(new Uint8Array(await (await cv.convertToBlob({ type: "image/jpeg", quality: 0.75 })).arrayBuffer()));
 }, Array.from(readFileSync(jpgPath)));
 writeFileSync(jpgPath, Buffer.from(recompressed));
+
+// 3b. The voice memo is transcoded to MP3 128k on the way (decoded length differs from the WAV).
+const wavPath = carriers.find((p) => p.endsWith(".wav"));
+const mp3Path = wavPath.replace(/\.wav$/, ".mp3");
+execFileSync("ffmpeg", ["-v", "error", "-y", "-i", wavPath, "-c:a", "libmp3lame", "-b:a", "128k", mp3Path]);
+carriers[carriers.indexOf(wavPath)] = mp3Path;
 await purge();
 
 // 4. Wrong passphrase opens nothing.
@@ -152,13 +159,13 @@ await page.evaluate(() => {
   };
 });
 await unlock(PASS);
-await page.setInputFiles("#files", carriers.filter((p) => !p.endsWith(".wav")));
+await page.setInputFiles("#files", carriers.filter((p) => !p.endsWith(".mp3")));
 await page.waitForFunction(() => /carrier\(s\) opened/.test(document.getElementById("scanLog").textContent), null, { timeout: 60000 });
 assert.match(await page.textContent("#seriesList"), /67% \(missing chunk 3 of 3\)/);
 await shot("4-partial");
 
-// 6. Add the voice memo: series completes and reads back exactly.
-await page.setInputFiles("#files", carriers.filter((p) => p.endsWith(".wav")));
+// 6. Add the (MP3-transcoded) voice memo: series completes and reads back exactly.
+await page.setInputFiles("#files", carriers.filter((p) => p.endsWith(".mp3")));
 await page.waitForFunction(() => /Ready \(3\/3 carriers\)/.test(document.getElementById("seriesList").textContent), null, { timeout: 60000 });
 assert.match(await page.textContent("#seriesList"), /Romans Study Series — Part 1100% Ready \(3\/3 carriers\)/);
 await shot("5-library");
