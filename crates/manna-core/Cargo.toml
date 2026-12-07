@@ -16,4 +16,3 @@ zeroize.workspace = true
 [features]
 default = ["std"]
 std = []
-wasm-exports = []
