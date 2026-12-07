@@ -413,3 +413,35 @@ pub unsafe extern "C" fn manna_audio_extract(
     let pcm = slice::from_raw_parts(pcm_ptr, samples);
     dsss::extract(&key, pcm, channels, rate).map_or(core::ptr::null_mut(), |v| export_vec(v, out_len))
 }
+
+/// Decodes a PNG to RGBA, writing its dimensions to `out_w` / `out_h`; null if unreadable.
+///
+/// # Safety
+/// `file_ptr` valid for `file_len`; `out_w`, `out_h`, `out_len` writable.
+#[no_mangle]
+pub unsafe extern "C" fn manna_png_decode(
+    file_ptr: *const u8,
+    file_len: usize,
+    out_w: *mut u32,
+    out_h: *mut u32,
+    out_len: *mut usize,
+) -> *mut u8 {
+    match crate::png::decode(slice::from_raw_parts(file_ptr, file_len)) {
+        Ok(img) => {
+            *out_w = img.width;
+            *out_h = img.height;
+            export_vec(img.pixels, out_len)
+        }
+        Err(_) => core::ptr::null_mut(),
+    }
+}
+
+/// Encodes RGBA pixels as a metadata-free PNG; null on invalid dimensions.
+///
+/// # Safety
+/// `rgba_ptr` valid for `rgba_len`; `out_len` writable.
+#[no_mangle]
+pub unsafe extern "C" fn manna_png_encode(rgba_ptr: *const u8, rgba_len: usize, w: u32, h: u32, out_len: *mut usize) -> *mut u8 {
+    crate::png::encode(w, h, slice::from_raw_parts(rgba_ptr, rgba_len))
+        .map_or(core::ptr::null_mut(), |v| export_vec(v, out_len))
+}

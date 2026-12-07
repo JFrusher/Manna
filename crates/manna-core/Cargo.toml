@@ -15,11 +15,13 @@ zeroize.workspace = true
 hmac.workspace = true
 sha2.workspace = true
 chacha20.workspace = true
+miniz_oxide.workspace = true
 
 [dev-dependencies]
 jpeg-encoder = "0.6"
 jpeg-decoder = "0.3"
 claxon = "0.4"
+png = "0.17"
 
 [features]
 default = ["std"]

@@ -141,6 +141,16 @@ assert.match(await page.textContent("#scanLog"), /^0 carrier\(s\) opened · 3 wi
 await purge();
 
 // 5. Right passphrase, two of three carriers: series stays locked.
+// From here on, simulate anti-fingerprinting canvas noise (Brave / Safari private): +/-1 on
+// half of all channel values read back. PNG carriers bypass the canvas; JPEG QIM tolerates it.
+await page.evaluate(() => {
+  const read = OffscreenCanvasRenderingContext2D.prototype.getImageData;
+  OffscreenCanvasRenderingContext2D.prototype.getImageData = function (...args) {
+    const img = read.apply(this, args);
+    for (let i = 0; i < img.data.length; i++) if ((i & 3) !== 3 && Math.random() < 0.5) img.data[i] += Math.random() < 0.5 ? 1 : -1;
+    return img;
+  };
+});
 await unlock(PASS);
 await page.setInputFiles("#files", carriers.filter((p) => !p.endsWith(".wav")));
 await page.waitForFunction(() => /carrier\(s\) opened/.test(document.getElementById("scanLog").textContent), null, { timeout: 60000 });

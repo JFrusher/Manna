@@ -194,6 +194,22 @@ class MannaCore {
     this.drop(k, b);
     return out;
   }
+  /* PNG in WASM: canvas readback can carry anti-fingerprinting noise that breaks LSB data. */
+  pngDecode(file) {
+    const f = this.put(file), wh = this.put(new Uint8Array(8));
+    const px = this.take(this.e.manna_png_decode(f.p, f.n, wh.p, wh.p + 4, this.lenPtr));
+    const dv = new DataView(this.e.memory.buffer, wh.p, 8);
+    const img = px && { width: dv.getUint32(0, true), height: dv.getUint32(4, true), data: new Uint8ClampedArray(px.buffer) };
+    this.drop(f, wh);
+    return img;
+  }
+  pngEncode(img) {
+    const b = this.put(img.data);
+    const out = this.take(this.e.manna_png_encode(b.p, b.n, img.width, img.height, this.lenPtr));
+    this.drop(b);
+    if (!out) throw new Error("PNG encoding failed");
+    return out;
+  }
   audioCapacity(wav) { const b = this.put(wav.pcm); const c = this.e.manna_audio_capacity(b.p, wav.pcm.length, wav.channels, wav.rate); this.drop(b); return c; }
   audioEmbed(key, wav, payload) {
     const k = this.put(key), b = this.put(wav.pcm), pl = this.put(payload);
@@ -286,7 +302,8 @@ $("settingsForm").addEventListener("submit", async (ev) => {
 });
 
 async function unlock(pass) {
-  const bin = Uint8Array.from(atob(WASM_B64), (c) => c.charCodeAt(0));
+  const gz = Uint8Array.from(atob(WASM_B64), (c) => c.charCodeAt(0));
+  const bin = await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
   const module = await WebAssembly.compile(bin);
   const core = await MannaCore.create(module);
   const dict = core.trainDict();
@@ -336,6 +353,11 @@ document.querySelectorAll("[role=tab]").forEach((b) => (b.onclick = () => showTa
 async function readCarrier(file) {
   const buf = new Uint8Array(await file.arrayBuffer());
   if (buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46) return { kind: "wav", ...parseWav(buf) };
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    const img = S.core.pngDecode(buf);
+    if (!img) throw new Error("unsupported PNG (16-bit or interlaced)");
+    return { kind: "png", ...img };
+  }
   const kind = buf[0] === 0xff && buf[1] === 0xd8 ? "jpeg" : "png";
   const bmp = await createImageBitmap(new Blob([buf]), { premultiplyAlpha: "none", colorSpaceConversion: "none" });
   const cv = new OffscreenCanvas(bmp.width, bmp.height);
@@ -559,9 +581,10 @@ function splitText(text, k) {
 }
 const coverName = (kind) => ({ wav: "memo", png: "IMG", jpeg: "IMG" }[kind]) + `_${1000 + Math.floor(Math.random() * 9000)}.` + ({ wav: "wav", png: "png", jpeg: "jpg" }[kind]);
 async function encodeImage(img, kind) {
+  if (kind === "png") return new Blob([S.core.pngEncode(img)], { type: "image/png" });
   const cv = new OffscreenCanvas(img.width, img.height);
   cv.getContext("2d").putImageData(new ImageData(img.data, img.width, img.height), 0, 0);
-  return cv.convertToBlob(kind === "jpeg" ? { type: "image/jpeg", quality: 0.95 } : { type: "image/png" });
+  return cv.convertToBlob({ type: "image/jpeg", quality: 0.95 });
 }
 $("makeBtn").onclick = async () => {
   const text = $("composeText").value, covers = [...$("covers").files], log = $("composeLog");

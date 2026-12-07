@@ -14,6 +14,7 @@ pub mod dict;
 pub mod frame;
 pub mod gf256;
 pub mod huffman;
+pub mod png;
 pub mod rs;
 pub mod stego;
 pub mod tokenizer;

@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 
 const MAX_BUNDLE_BYTES = 350 * 1024; // SPEC.md Section 8
@@ -13,10 +14,11 @@ const wasm = readFileSync(join(root, "target/wasm32-unknown-unknown/release/mann
 const template = readFileSync(join(root, "web/template.html"), "utf8");
 if (!template.includes('"__MANNA_WASM_B64__"')) throw new Error("template is missing the WASM placeholder");
 
-const html = template.replace("__MANNA_WASM_B64__", wasm.toString("base64"));
+// Gzipped; the page inflates it with the browser's native DecompressionStream.
+const html = template.replace("__MANNA_WASM_B64__", gzipSync(wasm, { level: 9 }).toString("base64"));
 if (/\b(?:src|href)\s*=\s*["']?(?:https?:)?\/\//i.test(html)) throw new Error("bundle references an external URL");
 if (html.length > MAX_BUNDLE_BYTES) throw new Error(`bundle is ${html.length} B, over the ${MAX_BUNDLE_BYTES} B budget`);
 
 mkdirSync(join(root, "dist"), { recursive: true });
 writeFileSync(join(root, "dist/manna.html"), html);
-console.log(`dist/manna.html: ${html.length} B (wasm ${wasm.length} B) — budget ${MAX_BUNDLE_BYTES} B`);
+console.log(`dist/manna.html: ${html.length} B (wasm ${wasm.length} B before gzip) — budget ${MAX_BUNDLE_BYTES} B`);
