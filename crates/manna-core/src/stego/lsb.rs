@@ -26,7 +26,7 @@ fn validate(rgba: &[u8], width: u32, height: u32) -> Result<(), StegoError> {
 }
 
 /// Indices of pixels whose masked-luma Sobel response reaches `SOBEL_THRESHOLD`.
-fn eligible_pixels(rgba: &[u8], width: u32, height: u32) -> Vec<u32> {
+pub fn eligible_pixels(rgba: &[u8], width: u32, height: u32) -> Vec<u32> {
     let (w, h) = (width as usize, height as usize);
     let luma: Vec<i32> = rgba
         .chunks_exact(4)

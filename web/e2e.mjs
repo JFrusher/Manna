@@ -191,7 +191,8 @@ await purge();
 await unlock("not the key");
 await page.setInputFiles("#files", carriers);
 await page.waitForFunction(() => /carrier\(s\) opened/.test(document.getElementById("scanLog").textContent), null, { timeout: 60000 });
-assert.match(await page.textContent("#scanLog"), /^0 carrier\(s\) opened · 3 with nothing/);
+assert.match(await page.textContent("#scanLog"), /^Nothing opened with this sync key\. .*0 carrier\(s\) opened · 3 with nothing/);
+assert.ok(await page.$eval("#scanLog", (e) => e.classList.contains("err")), "wrong key must show as an error");
 await purge();
 
 // 5. Right passphrase, two of three carriers: series stays locked.

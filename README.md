@@ -10,7 +10,7 @@ Manna compresses biblical text with a domain-specific codec, encrypts it, protec
   <img src="docs/screenshots/6-reader.png" width="32%" alt="Reader with a cross-reference popover">
 </p>
 
-> The engineering specification is in [`SPEC.md`](SPEC.md) (product name *Biblite*). This repository implements all three of its milestones.
+> The engineering specification is in [`SPEC.md`](SPEC.md), written under the working title *Biblite*; the product is Manna. This repository implements all three of its milestones.
 
 ---
 
@@ -170,6 +170,7 @@ Each frame follows `SPEC.md` §4.2. No byte of a frame is a plaintext magic numb
 - **Volatile state.** Keys and decoded text live in JavaScript and WASM memory only. The app never writes to localStorage, IndexedDB or any cache.
 - **Passphrase strength is the security.** The stego traversal salt is fixed (a per-file salt would need a detectable marker). An attacker can therefore test each passphrase guess against every seized file for the cost of one Argon2 run. Use a long passphrase.
 - **Self-audit.** [`docs/security-self-audit.md`](docs/security-self-audit.md) records what was checked and fixed. It is not an independent review.
+- **Steganalysis.** [`docs/steganalysis.md`](docs/steganalysis.md) runs Sample Pair Analysis against PNG carriers. A typical message does not register. A carrier filled to the 0.15 bpp ceiling is visible to an attacker who targets the edge pixels, so long texts should be split across more covers.
 
 ## Known limitations
 

@@ -46,6 +46,7 @@ dialog input{width:100%;padding:.55rem .7rem;border:1px solid var(--line);border
 .meter{height:6px;border-radius:3px;background:var(--line);overflow:hidden;width:100%;margin-top:.4rem}
 .meter i{display:block;height:100%;background:var(--accent)}
 .log{font-size:.85rem;color:var(--muted);margin:.5rem 0;min-height:1.2em}
+.log.err{color:#c0392b;font-weight:600}
 .compose textarea{width:100%;min-height:40vh;border:1px solid var(--line);border-radius:10px;padding:1rem;background:var(--panel);font:15px/1.6 var(--serif)}
 .outputs{list-style:none;padding:0;display:grid;gap:.4rem}
 .outputs a{color:var(--accent)}
@@ -464,6 +465,7 @@ function onResult(w, data) {
 /* ---------- library ---------- */
 async function ingest(files) {
   if (!files.length) return;
+  $("scanLog").classList.remove("err");
   $("scanLog").textContent = `Scanning ${files.length} file(s)…`;
   const sess = S;
   await ensureWorkers();
@@ -482,7 +484,10 @@ async function ingest(files) {
     }
   }));
   if (S !== sess) return;
-  $("scanLog").textContent = `${found} carrier(s) opened · ${empty} with nothing for this key` + (unreadable ? ` · ${unreadable} unreadable` : "");
+  const none = found === 0 && empty > 0;
+  $("scanLog").classList.toggle("err", none);
+  $("scanLog").textContent = (none ? "Nothing opened with this sync key. Check the key and try again. · " : "")
+    + `${found} carrier(s) opened · ${empty} with nothing for this key` + (unreadable ? ` · ${unreadable} unreadable` : "");
   renderLibrary();
 }
 function addChunk(h, text) {

@@ -3,7 +3,7 @@ name = "manna-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Core compression, Argon2id/ChaCha20-Poly1305 framing, Reed-Solomon FEC and steganography engines for Manna/Biblite"
+description = "Core compression, Argon2id/ChaCha20-Poly1305 framing, Reed-Solomon FEC and steganography engines for Manna"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
