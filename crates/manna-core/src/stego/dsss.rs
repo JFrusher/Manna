@@ -140,6 +140,11 @@ pub fn embed(
             let s = &mut pcm[sample_index(&l, seg, i)];
             *s = (*s as f32 + shift * pv).round().clamp(i16::MIN as f32, i16::MAX as f32) as i16;
         }
+        // Clipping can block the shift and even flip the sign. Rounding can swallow a small
+        // shift whole, so only the sign the extractor reads is enforced, not the margin.
+        if projection(&l, pcm, seg, &p) * sign <= 0.0 {
+            return Err(StegoError::InvalidCarrier);
+        }
     }
     Ok(())
 }
@@ -189,6 +194,40 @@ mod tests {
                 .fold(0f32, f32::max);
             std::println!("rate {rate}: max |p| = {peak}, floor peak = {}", peak * MIN_STRENGTH);
             assert!(peak * MIN_STRENGTH < 1.25);
+        }
+    }
+
+    /// Constructed case from review: silence except the first payload segment, which is
+    /// full scale and anti-correlated with its PN vector, so clipping blocks the shift.
+    /// Before the realised-projection check, embed returned Ok and extract gave 0x80.
+    #[test]
+    fn clipped_segment_that_cannot_carry_its_bit_is_refused() {
+        let key = DerivedKey::from_bytes([0; 32]);
+        let (rate, segs) = (44_100u32, 168usize);
+        let (_, mut prng) = traversal(&key, 1, rate);
+        let h = band_pass(rate);
+        let vectors: Vec<[f32; SEGMENT]> = (0..segs).map(|_| pn_vector(&mut prng, &h)).collect();
+        for descending in [false, true] {
+            let p = &vectors[160];
+            let mut host: Vec<i16> = p.iter().map(|&v| if v >= 0.0 { i16::MAX } else { i16::MIN }).collect();
+            let mut order: Vec<usize> = (0..SEGMENT).collect();
+            order.sort_by(|&a, &b| p[a].abs().partial_cmp(&p[b].abs()).unwrap());
+            if descending { order.reverse(); }
+            let proj = |x: &[i16]| x.iter().zip(p).map(|(&s, &v)| s as f32 * v).sum::<f32>();
+            for &i in &order {
+                if proj(&host) < -30_000.0 { break; }
+                host[i] = if host[i] == i16::MAX { i16::MIN } else { i16::MAX };
+            }
+            let mut pcm = vec![0i16; segs * SEGMENT];
+            pcm[160 * SEGMENT..161 * SEGMENT].copy_from_slice(&host);
+            let r = embed(&key, &mut pcm, 1, rate, &[0x00]);
+            let after = proj(&pcm[160 * SEGMENT..161 * SEGMENT]);
+            std::println!("[clip desc={descending}] embed {r:?}, realised projection {after}");
+            // Never a silent wrong bit: either refused, or the payload reads back.
+            assert!(r.is_err() || extract(&key, &pcm, 1, rate) == Ok(alloc::vec![0x00]), "silent loss");
+            if !descending {
+                assert_eq!(r, Err(StegoError::InvalidCarrier));
+            }
         }
     }
 }

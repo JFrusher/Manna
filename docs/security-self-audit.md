@@ -49,7 +49,7 @@ Each of these was reproduced before it was fixed:
   - Object URLs for output files were never revoked.
   - Short text spread over several covers produced empty parts.
 
-One claim did not reproduce on the current code: DSSS clipping. It was tested with 16 keys on full-scale and hard-clipped audio, and the test is kept as a regression guard.
+DSSS clipping did not reproduce on random full-scale or hard-clipped audio (16 keys). It did reproduce on a constructed segment: full scale and anti-correlated with its PN vector. Clipping blocked the shift, `embed` returned Ok, and the bit read back flipped (projection −17880). `embed` now re-reads each written segment and refuses the carrier (`InvalidCarrier`) if the sign is wrong. The margin is not enforced, because rounding can swallow a small shift on near-silent segments while the sign stays correct. Both tests are kept.
 
 ## Checked, no defect found
 
