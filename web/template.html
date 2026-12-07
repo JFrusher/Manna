@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src blob:; style-src 'unsafe-inline'; img-src blob: data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Scratchpad</title>
+<style>
+:root{--bg:#fbfaf7;--panel:#fff;--ink:#1f1d1a;--muted:#77716a;--line:#e7e3dc;--accent:#2f5d50;--accent-ink:#fff;--mark:#f3e2a6;--danger:#a3322b;--font:16px;--serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;--sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+[data-theme=sepia]{--bg:#f4ecd8;--panel:#fbf4e2;--ink:#3b2f22;--muted:#7d6b55;--line:#e2d5b8;--accent:#7a4f24;--mark:#e9cf8a}
+[data-theme=dark]{--bg:#141414;--panel:#1d1d1d;--ink:#e6e1d8;--muted:#9a948a;--line:#2e2e2e;--accent:#8fc1ad;--accent-ink:#0f1a16;--mark:#5a4a1c}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.5 var(--sans);-webkit-text-size-adjust:100%}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:.45rem .8rem;min-height:40px}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+button.danger{border-color:var(--danger);color:var(--danger)}
+button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.bar{display:flex;align-items:center;gap:.5rem;padding:.6rem max(1rem,env(safe-area-inset-left));border-bottom:1px solid var(--line);background:var(--panel);position:sticky;top:0;z-index:5;flex-wrap:wrap}
+.bar h1{font-size:1rem;margin:0;font-weight:600;flex:1;white-space:nowrap}
+.icon{min-width:40px;padding:.45rem .6rem}
+.hidden{display:none!important}
+main{max-width:980px;margin:0 auto;padding:1rem}
+.muted{color:var(--muted)}
+.small{font-size:.85rem}
+/* decoy scratchpad */
+.pad{display:grid;grid-template-columns:1fr 1fr;gap:1rem;min-height:calc(100vh - 140px)}
+.pad textarea{width:100%;min-height:60vh;resize:vertical;border:1px solid var(--line);border-radius:10px;padding:1rem;background:var(--panel);font:14px/1.6 ui-monospace,Menlo,Consolas,monospace}
+.preview{border:1px solid var(--line);border-radius:10px;padding:1rem 1.2rem;background:var(--panel);overflow:auto}
+.status{display:flex;justify-content:space-between;padding:.4rem 1rem;color:var(--muted);font-size:.8rem;border-top:1px solid var(--line)}
+@media (max-width:720px){.pad{grid-template-columns:1fr}.pad textarea{min-height:40vh}}
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink);max-width:min(420px,92vw);padding:1.2rem}
+dialog::backdrop{background:rgba(0,0,0,.35)}
+dialog label{display:block;margin:.6rem 0 .3rem;font-size:.9rem}
+dialog input{width:100%;padding:.55rem .7rem;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.row{display:flex;gap:.5rem;justify-content:flex-end;margin-top:1rem;flex-wrap:wrap}
+/* app */
+.tabs{display:flex;gap:.25rem}
+.tabs button[aria-selected=true]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.drop{border:1.5px dashed var(--line);border-radius:12px;padding:1.4rem;text-align:center;background:var(--panel)}
+.drop.over{border-color:var(--accent)}
+.series{list-style:none;padding:0;margin:1rem 0;display:grid;gap:.6rem}
+.series li{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:.8rem 1rem;display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
+.series .name{flex:1;min-width:12rem;font-weight:600}
+.meter{height:6px;border-radius:3px;background:var(--line);overflow:hidden;width:100%;margin-top:.4rem}
+.meter i{display:block;height:100%;background:var(--accent)}
+.log{font-size:.85rem;color:var(--muted);margin:.5rem 0;min-height:1.2em}
+.compose textarea{width:100%;min-height:40vh;border:1px solid var(--line);border-radius:10px;padding:1rem;background:var(--panel);font:15px/1.6 var(--serif)}
+.outputs{list-style:none;padding:0;display:grid;gap:.4rem}
+.outputs a{color:var(--accent)}
+/* reader */
+.reader{font-family:var(--serif);font-size:var(--font);line-height:1.75;max-width:40em;margin:0 auto;padding:1rem 0 4rem}
+.reader h1,.reader h2,.reader h3{line-height:1.25;font-weight:600}
+.reader blockquote{margin:1em 0;padding:.2em 1em;border-left:3px solid var(--accent);color:var(--muted)}
+.reader mark{background:var(--mark);color:inherit;border-radius:2px}
+.cite{color:var(--accent);text-decoration:underline dotted;cursor:pointer}
+.pop{position:absolute;z-index:20;max-width:min(380px,90vw);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:.7rem .9rem;box-shadow:0 8px 30px rgba(0,0,0,.15);font:14px/1.5 var(--sans)}
+.pop ul{margin:.4rem 0 0;padding-left:1.1rem}
+.search{flex:1;min-width:8rem;max-width:18rem;padding:.45rem .7rem;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+</style>
+</head>
+<body>
+
+<!-- Decoy: an ordinary offline Markdown scratchpad -->
+<section id="decoy">
+  <div class="bar">
+    <h1>Scratchpad</h1>
+    <button class="icon" id="settingsBtn" aria-label="Settings" title="Settings">⚙︎</button>
+  </div>
+  <main class="pad">
+    <textarea id="padText" aria-label="Note" spellcheck="true"># Shopping
+- oat milk
+- lentils, rice
+- batteries (AA)
+
+## Ideas
+Plan the garden beds **before** March.</textarea>
+    <div class="preview" id="padPreview" aria-live="polite"></div>
+  </main>
+  <div class="status"><span id="padCount"></span><span>Offline · nothing leaves this device</span></div>
+</section>
+
+<dialog id="settings">
+  <form method="dialog" id="settingsForm">
+    <strong>Settings</strong>
+    <label for="theme0">Theme</label>
+    <select id="theme0"><option value="">Light</option><option value="sepia">Sepia</option><option value="dark">Dark</option></select>
+    <label for="syncKey">Sync key</label>
+    <input id="syncKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <div class="row"><button value="cancel" formnovalidate>Close</button><button class="primary" value="sync" id="syncBtn">Connect</button></div>
+    <p class="small muted" id="syncNote"></p>
+  </form>
+</dialog>
+
+<!-- Unlocked application -->
+<section id="app" class="hidden">
+  <div class="bar">
+    <h1 id="appTitle">Library</h1>
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true" data-tab="library">Library</button>
+      <button role="tab" aria-selected="false" data-tab="relay">Relay</button>
+    </div>
+    <button class="danger" id="purgeBtn" title="Wipe session (Esc Esc)">Purge</button>
+  </div>
+
+  <main id="library">
+    <div class="drop" id="drop">
+      <p><strong>Open carriers</strong> <span class="muted">— photos (PNG, JPEG) or voice memos (WAV)</span></p>
+      <input type="file" id="files" multiple accept="image/png,image/jpeg,image/webp,image/bmp,audio/wav,audio/x-wav,.wav">
+    </div>
+    <div class="log" id="scanLog" aria-live="polite"></div>
+    <ul class="series" id="seriesList"></ul>
+  </main>
+
+  <main id="relay" class="hidden compose">
+    <p class="muted small">Write or paste Markdown. It is compressed, encrypted with the session key and split across the cover files you choose. JPEG covers survive messaging-app re-compression; PNG and WAV covers need lossless transfer (send as file).</p>
+    <textarea id="composeText" aria-label="Text to relay" placeholder="# Title&#10;&#10;Text…"></textarea>
+    <p><label>Cover files <input type="file" id="covers" multiple accept="image/png,image/jpeg,image/webp,image/bmp,audio/wav,audio/x-wav,.wav"></label></p>
+    <div class="row" style="justify-content:flex-start"><button class="primary" id="makeBtn">Create carriers</button></div>
+    <div class="log" id="composeLog" aria-live="polite"></div>
+    <ul class="outputs" id="outputs"></ul>
+  </main>
+
+  <section id="readerView" class="hidden">
+    <div class="bar">
+      <button id="backBtn" class="icon" aria-label="Back to library">←</button>
+      <input class="search" id="search" type="search" placeholder="Search" aria-label="Search text">
+      <span class="small muted" id="hits"></span>
+      <button class="icon" id="smaller" aria-label="Smaller text">A−</button>
+      <button class="icon" id="larger" aria-label="Larger text">A+</button>
+      <button class="icon" id="themeBtn" aria-label="Cycle theme">◐</button>
+      <button id="relayBtn" title="Re-encode into new carriers">Relay</button>
+    </div>
+    <main><article class="reader" id="reader"></article></main>
+  </section>
+</section>
+
+<script id="core-src">
+"use strict";
+/* Thin wrapper over the manna-core WASM ABI (crates/manna-core/src/wasm_api.rs). */
+class MannaCore {
+  static async create(module) {
+    const inst = await WebAssembly.instantiate(module, {});
+    return new MannaCore(inst.exports);
+  }
+  constructor(e) { this.e = e; this.lenPtr = e.manna_alloc(4); }
+  mem() { return new Uint8Array(this.e.memory.buffer); }
+  put(bytes) {
+    const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const cap = Math.max(1, u8.length), p = this.e.manna_alloc(cap);
+    this.mem().set(u8, p);
+    return { p, n: u8.length, cap };
+  }
+  drop(...bufs) { for (const b of bufs) { this.mem().fill(0, b.p, b.p + b.cap); this.e.manna_free(b.p, b.cap); } }
+  take(p) {
+    if (!p) return null;
+    const n = new DataView(this.e.memory.buffer).getUint32(this.lenPtr, true);
+    const out = this.mem().slice(p, p + n);
+    this.mem().fill(0, p, p + n);
+    this.e.manna_free(p, n);
+    return out;
+  }
+  trainDict() { return this.take(this.e.manna_dict_train_default(this.lenPtr)); }
+  loadDict(bytes) { const b = this.put(bytes); const h = this.e.manna_dict_load(b.p, b.n); this.drop(b); if (!h) throw new Error("dictionary rejected"); this.dict = h; }
+  stegoKey(pass) { const b = this.put(pass); const k = this.take(this.e.manna_stego_key(b.p, b.n, 0, this.lenPtr)); this.drop(b); return k; }
+  pack(text, pass, series, idx, total, nsym) {
+    const salt = crypto.getRandomValues(new Uint8Array(16)), nonce = crypto.getRandomValues(new Uint8Array(12));
+    const t = this.put(text), pw = this.put(pass), s = this.put(salt), no = this.put(nonce);
+    const out = this.take(this.e.manna_pack_frame(this.dict, t.p, t.n, pw.p, pw.n, s.p, no.p, series, idx, total, 0, nsym, 0, this.lenPtr));
+    this.drop(t, pw, s, no);
+    if (!out) throw new Error("packing failed");
+    return out;
+  }
+  unpack(frame, pass, nsym) {
+    const f = this.put(frame), pw = this.put(pass), h = this.put(new Uint8Array(12));
+    const text = this.take(this.e.manna_unpack_frame(this.dict, f.p, f.n, pw.p, pw.n, nsym, 0, h.p, this.lenPtr));
+    const hv = new DataView(this.e.memory.buffer, h.p, 12);
+    const header = { series: hv.getUint32(0), idx: hv.getUint16(4), total: hv.getUint16(6) };
+    this.drop(f, pw, h);
+    return text && { header, text };
+  }
+  imageCapacity(mode, img) { const b = this.put(img.data); const c = this.e.manna_image_capacity(mode, b.p, b.n, img.width, img.height); this.drop(b); return c; }
+  imageEmbed(mode, key, img, payload) {
+    const k = this.put(key), b = this.put(img.data), pl = this.put(payload);
+    const status = this.e.manna_image_embed(mode, k.p, b.p, b.n, img.width, img.height, pl.p, pl.n);
+    if (status === 0) img.data.set(this.mem().subarray(b.p, b.p + b.n));
+    this.drop(k, b, pl);
+    return status;
+  }
+  imageExtract(mode, key, img) {
+    const k = this.put(key), b = this.put(img.data);
+    const out = this.take(this.e.manna_image_extract(mode, k.p, b.p, b.n, img.width, img.height, this.lenPtr));
+    this.drop(k, b);
+    return out;
+  }
+  audioCapacity(wav) { const b = this.put(wav.pcm); const c = this.e.manna_audio_capacity(b.p, wav.pcm.length, wav.channels, wav.rate); this.drop(b); return c; }
+  audioEmbed(key, wav, payload) {
+    const k = this.put(key), b = this.put(wav.pcm), pl = this.put(payload);
+    const status = this.e.manna_audio_embed(k.p, b.p, wav.pcm.length, wav.channels, wav.rate, pl.p, pl.n);
+    if (status === 0) new Uint8Array(wav.pcm.buffer, wav.pcm.byteOffset, wav.pcm.byteLength).set(this.mem().subarray(b.p, b.p + b.n));
+    this.drop(k, b, pl);
+    return status;
+  }
+  audioExtract(key, wav) {
+    const k = this.put(key), b = this.put(wav.pcm);
+    const out = this.take(this.e.manna_audio_extract(k.p, b.p, wav.pcm.length, wav.channels, wav.rate, this.lenPtr));
+    this.drop(k, b);
+    return out;
+  }
+}
+/* Carrier modes: frames for lossy JPEG use RS(255,191); lossless carriers RS(255,223). */
+const MODES = { png: { nsym: 32, image: 0 }, jpeg: { nsym: 64, image: 1 }, wav: { nsym: 32 } };
+function extractFrame(core, key, pass, carrier) {
+  const m = MODES[carrier.kind];
+  const frame = carrier.kind === "wav" ? core.audioExtract(key, carrier) : core.imageExtract(m.image, key, carrier);
+  return frame && core.unpack(frame, pass, m.nsym);
+}
+</script>
+
+<script id="worker-src" type="text/plain">
+/* Scan worker: derives the stego key once, then extracts + authenticates carriers. */
+let core, key, pass;
+onmessage = async ({ data }) => {
+  if (data.type === "init") {
+    core = await MannaCore.create(data.module);
+    core.loadDict(data.dict);
+    pass = data.pass;
+    key = core.stegoKey(pass);
+    postMessage({ type: "ready" });
+  } else if (data.type === "scan") {
+    let found = null;
+    try { found = extractFrame(core, key, pass, data.carrier); } catch (_) { found = null; }
+    postMessage({ type: "result", id: data.id, found }, found ? [found.text.buffer] : []);
+  }
+};
+</script>
+
+<script>
+"use strict";
+const WASM_B64 = "__MANNA_WASM_B64__";
+const $ = (id) => document.getElementById(id);
+const enc = new TextEncoder(), dec = new TextDecoder();
+
+/* ---------- decoy scratchpad ---------- */
+const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const inline = (s) => s.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/\*(.+?)\*/g, "<em>$1</em>");
+/* Minimal Markdown: headings, quotes, lists, paragraphs; `wrap` decorates escaped inline text. */
+function markdown(src, wrap = (s) => s) {
+  const out = [];
+  for (const block of src.replace(/\r/g, "").split(/\n{2,}/)) {
+    const lines = block.split("\n").filter((l) => l.trim());
+    if (!lines.length) continue;
+    const h = /^(#{1,3})\s+(.*)$/.exec(lines[0]);
+    if (h && lines.length === 1) out.push(`<h${h[1].length}>${wrap(inline(esc(h[2])))}</h${h[1].length}>`);
+    else if (lines.every((l) => /^\s*[-*]\s+/.test(l))) out.push("<ul>" + lines.map((l) => `<li>${wrap(inline(esc(l.replace(/^\s*[-*]\s+/, ""))))}</li>`).join("") + "</ul>");
+    else if (lines.every((l) => l.startsWith(">"))) out.push(`<blockquote>${wrap(inline(esc(lines.map((l) => l.replace(/^>\s?/, "")).join(" "))))}</blockquote>`);
+    else if (h) out.push(`<h${h[1].length}>${wrap(inline(esc(h[2])))}</h${h[1].length}>`, markdown(lines.slice(1).join("\n"), wrap));
+    else out.push(`<p>${wrap(inline(esc(lines.join(" "))))}</p>`);
+  }
+  return out.join("\n");
+}
+function renderPad() {
+  const t = $("padText").value;
+  $("padPreview").innerHTML = markdown(t);
+  $("padCount").textContent = `${t.trim() ? t.trim().split(/\s+/).length : 0} words`;
+}
+$("padText").addEventListener("input", renderPad);
+renderPad();
+$("settingsBtn").onclick = () => { $("syncNote").textContent = ""; $("settings").showModal(); };
+$("theme0").onchange = (e) => setTheme(e.target.value);
+function setTheme(t) { if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; }
+
+/* ---------- session state (volatile only: never written to storage) ---------- */
+let S = null;
+$("settingsForm").addEventListener("submit", async (ev) => {
+  if (ev.submitter?.value !== "sync") return;
+  ev.preventDefault();
+  const pw = $("syncKey").value;
+  if (!pw) return;
+  $("syncNote").textContent = "Connecting…";
+  $("syncBtn").disabled = true;
+  try { await unlock(enc.encode(pw)); } finally { $("syncBtn").disabled = false; }
+  $("syncKey").value = "";
+  $("settings").close();
+});
+
+async function unlock(pass) {
+  const bin = Uint8Array.from(atob(WASM_B64), (c) => c.charCodeAt(0));
+  const module = await WebAssembly.compile(bin);
+  const core = await MannaCore.create(module);
+  const dict = core.trainDict();
+  core.loadDict(dict);
+  S = { pass, core, key: core.stegoKey(pass), module, dict, workers: [], queue: [], series: new Map(), seen: new Set(), docs: [] };
+  $("decoy").classList.add("hidden");
+  $("app").classList.remove("hidden");
+  showTab("library");
+}
+
+function purge() {
+  if (!S) return;
+  for (const w of S.workers) w.terminate();
+  S.pass.fill(0); S.key.fill(0); S.dict.fill(0);
+  for (const s of S.series.values()) for (const c of s.chunks.values()) c.fill(0);
+  S = null;
+  for (const id of ["seriesList", "reader", "outputs", "scanLog", "composeLog", "hits"]) $(id).textContent = "";
+  for (const id of ["composeText", "search", "files", "covers", "syncKey"]) $(id).value = "";
+  document.querySelectorAll(".pop").forEach((p) => p.remove());
+  try { sessionStorage.clear(); } catch (_) {}
+  $("readerView").classList.add("hidden");
+  $("app").classList.add("hidden");
+  $("decoy").classList.remove("hidden");
+  $("appTitle").textContent = "Library";
+}
+$("purgeBtn").onclick = purge;
+let lastEsc = 0;
+addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  const now = performance.now();
+  if (now - lastEsc < 600) purge();
+  lastEsc = now;
+});
+addEventListener("pagehide", purge);
+
+/* ---------- tabs ---------- */
+function showTab(tab) {
+  document.querySelectorAll("[role=tab]").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === tab));
+  $("library").classList.toggle("hidden", tab !== "library");
+  $("relay").classList.toggle("hidden", tab !== "relay");
+  $("readerView").classList.add("hidden");
+  $("appTitle").textContent = tab === "relay" ? "Relay" : "Library";
+}
+document.querySelectorAll("[role=tab]").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
+
+/* ---------- carrier decoding ---------- */
+async function readCarrier(file) {
+  const buf = new Uint8Array(await file.arrayBuffer());
+  if (buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46) return { kind: "wav", ...parseWav(buf) };
+  const kind = buf[0] === 0xff && buf[1] === 0xd8 ? "jpeg" : "png";
+  const bmp = await createImageBitmap(new Blob([buf]), { premultiplyAlpha: "none", colorSpaceConversion: "none" });
+  const cv = new OffscreenCanvas(bmp.width, bmp.height);
+  const ctx = cv.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(bmp, 0, 0);
+  bmp.close();
+  const img = ctx.getImageData(0, 0, cv.width, cv.height);
+  return { kind, width: img.width, height: img.height, data: img.data };
+}
+function parseWav(buf) {
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  let fmt = null;
+  for (let o = 12; o + 8 <= buf.length; ) {
+    const id = String.fromCharCode(...buf.subarray(o, o + 4)), size = dv.getUint32(o + 4, true);
+    if (id === "fmt ") fmt = { format: dv.getUint16(o + 8, true), channels: dv.getUint16(o + 10, true), rate: dv.getUint32(o + 12, true), bits: dv.getUint16(o + 22, true) };
+    if (id === "data") {
+      if (!fmt || fmt.format !== 1 || fmt.bits !== 16) throw new Error("only 16-bit PCM WAV is supported");
+      const n = Math.floor(Math.min(size, buf.length - o - 8) / 2);
+      const pcm = new Int16Array(n);
+      for (let i = 0; i < n; i++) pcm[i] = dv.getInt16(o + 8 + i * 2, true);
+      return { channels: fmt.channels, rate: fmt.rate, pcm };
+    }
+    o += 8 + size + (size & 1);
+  }
+  throw new Error("not a PCM WAV file");
+}
+/* Fresh RIFF header: drops LIST/ID3 metadata from the cover. */
+function writeWav({ channels, rate, pcm }) {
+  const out = new DataView(new ArrayBuffer(44 + pcm.length * 2));
+  const str = (o, s) => [...s].forEach((c, i) => out.setUint8(o + i, c.charCodeAt(0)));
+  str(0, "RIFF"); out.setUint32(4, 36 + pcm.length * 2, true); str(8, "WAVE"); str(12, "fmt ");
+  out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, channels, true);
+  out.setUint32(24, rate, true); out.setUint32(28, rate * channels * 2, true); out.setUint16(32, channels * 2, true);
+  out.setUint16(34, 16, true); str(36, "data"); out.setUint32(40, pcm.length * 2, true);
+  pcm.forEach((s, i) => out.setInt16(44 + i * 2, s, true));
+  return new Blob([out.buffer], { type: "audio/wav" });
+}
+
+/* ---------- worker pool ---------- */
+async function ensureWorkers() {
+  if (S.workers.length) return;
+  const src = $("core-src").textContent + "\n" + $("worker-src").textContent;
+  const url = URL.createObjectURL(new Blob([src], { type: "text/javascript" }));
+  const n = Math.max(1, Math.min(4, navigator.hardwareConcurrency || 2));
+  await Promise.all(Array.from({ length: n }, () => new Promise((res) => {
+    const w = new Worker(url);
+    w.onmessage = ({ data }) => (data.type === "ready" ? (S.workers.push(w), res()) : onResult(w, data));
+    w.postMessage({ type: "init", module: S.module, dict: S.dict, pass: S.pass });
+  })));
+  URL.revokeObjectURL(url);
+  S.idle = [...S.workers];
+}
+const pending = new Map();
+let nextId = 1;
+function scan(carrier) {
+  return new Promise((resolve) => {
+    S.queue.push({ id: nextId++, carrier, resolve });
+    pump();
+  });
+}
+function pump() {
+  while (S && S.idle.length && S.queue.length) {
+    const w = S.idle.pop(), job = S.queue.shift();
+    pending.set(job.id, job.resolve);
+    const transfer = [job.carrier.kind === "wav" ? job.carrier.pcm.buffer : job.carrier.data.buffer];
+    w.postMessage({ type: "scan", id: job.id, carrier: job.carrier }, transfer);
+  }
+}
+function onResult(w, data) {
+  const resolve = pending.get(data.id);
+  pending.delete(data.id);
+  if (!S) return;
+  S.idle.push(w);
+  resolve(data.found);
+  pump();
+}
+
+/* ---------- library ---------- */
+async function ingest(files) {
+  if (!files.length) return;
+  $("scanLog").textContent = `Scanning ${files.length} file(s)…`;
+  await ensureWorkers();
+  let found = 0, empty = 0, unreadable = 0;
+  await Promise.all([...files].map(async (f) => {
+    let carrier;
+    try { carrier = await readCarrier(f); } catch (_) { unreadable++; return; }
+    const r = S && (await scan(carrier));
+    if (!S) return;
+    if (!r) { empty++; return; }
+    found++;
+    addChunk(r.header, r.text);
+  }));
+  if (!S) return;
+  $("scanLog").textContent = `${found} carrier(s) opened · ${empty} with nothing for this key` + (unreadable ? ` · ${unreadable} unreadable` : "");
+  renderLibrary();
+}
+function addChunk(h, text) {
+  if (S.seen.has(`${h.series}/${h.idx}`)) return;
+  S.seen.add(`${h.series}/${h.idx}`);
+  if (!S.series.has(h.series)) S.series.set(h.series, { id: h.series, total: h.total, chunks: new Map() });
+  S.series.get(h.series).chunks.set(h.idx, text);
+}
+function seriesTitle(s) {
+  const first = s.chunks.get(0);
+  const line = first && dec.decode(first.subarray(0, 300)).split("\n").find((l) => l.trim());
+  return line ? line.replace(/^#+\s*/, "").slice(0, 80) : `Series ${s.id.toString(16).padStart(8, "0").toUpperCase()}`;
+}
+function renderLibrary() {
+  const list = $("seriesList");
+  list.textContent = "";
+  for (const s of S.series.values()) {
+    const have = s.chunks.size, pct = Math.round((100 * have) / s.total);
+    const missing = Array.from({ length: s.total }, (_, i) => i).filter((i) => !s.chunks.has(i)).map((i) => i + 1);
+    const li = document.createElement("li");
+    li.innerHTML = `<div class="name"></div><div class="small muted state"></div>`;
+    li.querySelector(".name").textContent = seriesTitle(s);
+    li.querySelector(".state").textContent = missing.length
+      ? `${pct}% (missing chunk ${missing.join(", ")} of ${s.total})`
+      : `100% Ready (${s.total}/${s.total} carriers)`;
+    const meter = document.createElement("div");
+    meter.className = "meter";
+    meter.innerHTML = `<i style="width:${pct}%"></i>`;
+    li.append(meter);
+    if (!missing.length) {
+      const b = document.createElement("button");
+      b.className = "primary";
+      b.textContent = "Read";
+      b.onclick = () => openReader(s);
+      li.insertBefore(b, meter);
+    }
+    list.append(li);
+  }
+}
+$("files").onchange = (e) => ingest(e.target.files);
+const drop = $("drop");
+drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); ingest(e.dataTransfer.files); });
+
+/* ---------- reader ---------- */
+const CITE = /\b((?:[1-3]\s?)?[A-Z][a-z]{1,13}\.?)\s(\d{1,3}):(\d{1,3}(?:[-–]\d{1,3})?)\b/g;
+const citeKey = (book, ch, v) => `${book.replace(/[.\s]/g, "").toLowerCase()} ${ch}:${v}`;
+let current = null;
+function fullText(s) {
+  return Array.from({ length: s.total }, (_, i) => dec.decode(s.chunks.get(i))).join("");
+}
+function openReader(s) {
+  current = { s, text: fullText(s) };
+  $("library").classList.add("hidden");
+  $("readerView").classList.remove("hidden");
+  $("appTitle").textContent = seriesTitle(s);
+  $("search").value = "";
+  renderReader("");
+  scrollTo(0, 0);
+}
+function renderReader(q) {
+  const re = q ? new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi") : null;
+  let hits = 0;
+  const wrap = (html) => {
+    let out = html.replace(CITE, (m, b, c, v) => `<a href="#" class="cite" data-ref="${esc(citeKey(b, c, v))}">${m}</a>`);
+    if (re) out = out.replace(/(<[^>]+>)|([^<]+)/g, (m, tag, txt) => tag || txt.replace(re, (x) => (hits++, `<mark>${x}</mark>`)));
+    return out;
+  };
+  $("reader").innerHTML = markdown(current.text, wrap);
+  $("hits").textContent = re ? `${hits} match${hits === 1 ? "" : "es"}` : "";
+  $("reader").querySelector("mark")?.scrollIntoView({ block: "center" });
+}
+$("search").addEventListener("input", (e) => renderReader(e.target.value.trim()));
+$("backBtn").onclick = () => { current = null; $("reader").textContent = ""; showTab("library"); };
+let fontPx = 18;
+$("smaller").onclick = () => document.documentElement.style.setProperty("--font", `${(fontPx = Math.max(14, fontPx - 1))}px`);
+$("larger").onclick = () => document.documentElement.style.setProperty("--font", `${(fontPx = Math.min(30, fontPx + 1))}px`);
+const THEMES = ["", "sepia", "dark"];
+$("themeBtn").onclick = () => setTheme(THEMES[(THEMES.indexOf(document.documentElement.dataset.theme || "") + 1) % 3]);
+$("relayBtn").onclick = () => { const t = current.text; showTab("relay"); $("composeText").value = t; };
+
+/* Cross-reference popover: every loaded passage citing the same reference. */
+$("reader").addEventListener("click", (e) => {
+  document.querySelectorAll(".pop").forEach((p) => p.remove());
+  const btn = e.target.closest(".cite");
+  if (!btn) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const ref = btn.dataset.ref, items = [];
+  for (const s of S.series.values()) {
+    if (s.chunks.size !== s.total) continue;
+    for (const para of fullText(s).split(/\n{2,}/)) {
+      for (const m of para.matchAll(CITE)) if (citeKey(m[1], m[2], m[3]) === ref) { items.push({ s, para }); break; }
+    }
+  }
+  const pop = document.createElement("div");
+  pop.className = "pop";
+  pop.setAttribute("role", "dialog");
+  pop.innerHTML = `<strong></strong><ul></ul>`;
+  pop.querySelector("strong").textContent = `${btn.textContent} — cited in ${items.length} passage${items.length === 1 ? "" : "s"}`;
+  for (const { s, para } of items.slice(0, 8)) {
+    const li = document.createElement("li");
+    li.textContent = `${seriesTitle(s)}: ${para.replace(/^\s*[-*#>]+\s*/gm, "").replace(/\s+/g, " ").trim().slice(0, 140)}…`;
+    pop.querySelector("ul").append(li);
+  }
+  const r = btn.getBoundingClientRect();
+  pop.style.left = `${Math.max(8, Math.min(innerWidth - 400, r.left + scrollX))}px`;
+  pop.style.top = `${r.bottom + scrollY + 6}px`;
+  document.body.append(pop);
+});
+document.addEventListener("click", (e) => { if (!e.target.closest(".pop")) document.querySelectorAll(".pop").forEach((p) => p.remove()); });
+
+/* ---------- relay (compose new carriers) ---------- */
+/* Splits text into `k` parts at whitespace nearest the equal-size cut points. */
+function splitText(text, k) {
+  const parts = [];
+  let start = 0;
+  for (let i = 1; i < k; i++) {
+    let cut = Math.round((text.length * i) / k);
+    while (cut < text.length && !/\s/.test(text[cut])) cut++;
+    parts.push(text.slice(start, cut));
+    start = cut;
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+const coverName = (kind) => ({ wav: "memo", png: "IMG", jpeg: "IMG" }[kind]) + `_${1000 + Math.floor(Math.random() * 9000)}.` + ({ wav: "wav", png: "png", jpeg: "jpg" }[kind]);
+async function encodeImage(img, kind) {
+  const cv = new OffscreenCanvas(img.width, img.height);
+  cv.getContext("2d").putImageData(new ImageData(img.data, img.width, img.height), 0, 0);
+  return cv.convertToBlob(kind === "jpeg" ? { type: "image/jpeg", quality: 0.95 } : { type: "image/png" });
+}
+$("makeBtn").onclick = async () => {
+  const text = $("composeText").value, covers = [...$("covers").files], log = $("composeLog");
+  $("outputs").textContent = "";
+  if (!text.trim() || !covers.length) { log.textContent = "Add text and at least one cover file."; return; }
+  $("makeBtn").disabled = true;
+  try {
+    const parts = splitText(text, covers.length);
+    const series = crypto.getRandomValues(new Uint32Array(1))[0];
+    for (let i = 0; i < covers.length; i++) {
+      log.textContent = `Embedding part ${i + 1} of ${covers.length}…`;
+      const carrier = await readCarrier(covers[i]);
+      const m = MODES[carrier.kind];
+      const frame = S.core.pack(enc.encode(parts[i]), S.pass, series, i, covers.length, m.nsym);
+      if (carrier.kind !== "wav") for (let p = 3; p < carrier.data.length; p += 4) carrier.data[p] = 255;
+      const status = carrier.kind === "wav" ? S.core.audioEmbed(S.key, carrier, frame) : S.core.imageEmbed(m.image, S.key, carrier, frame);
+      if (status === 1) {
+        const cap = carrier.kind === "wav" ? S.core.audioCapacity(carrier) : S.core.imageCapacity(m.image, carrier);
+        throw new Error(`“${covers[i].name}” safely holds ${cap} B but part ${i + 1} needs ${frame.length} B. Choose a larger cover or add another file.`);
+      }
+      if (status !== 0) throw new Error(`“${covers[i].name}” is not a usable cover.`);
+      const blob = carrier.kind === "wav" ? writeWav(carrier) : await encodeImage(carrier, carrier.kind);
+      /* Self-check: the saved file must decode back to this exact part. */
+      const back = extractFrame(S.core, S.key, S.pass, await readCarrier(blob));
+      if (!back || dec.decode(back.text) !== parts[i]) throw new Error(`“${covers[i].name}” did not survive encoding in this browser; try a PNG or larger photo.`);
+      const name = coverName(carrier.kind), li = document.createElement("li"), a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = a.textContent = name;
+      li.append(a, ` — part ${i + 1}/${covers.length}, ${frame.length} B payload`);
+      $("outputs").append(li);
+    }
+    log.textContent = `Done. ${covers.length} carrier(s) ready to save.`;
+  } catch (err) {
+    log.textContent = err.message;
+  } finally {
+    $("makeBtn").disabled = false;
+  }
+};
+</script>
+</body>
+</html>

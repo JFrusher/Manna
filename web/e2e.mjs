@@ -1,0 +1,186 @@
+// End-to-end acceptance test for dist/manna.html (Milestone 3) using the preinstalled Playwright.
+// Usage: node web/build.mjs && node web/e2e.mjs [screenshot-dir]
+import { createRequire } from "node:module";
+import { mkdtempSync, writeFileSync, readFileSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import assert from "node:assert/strict";
+
+// require() honours NODE_PATH, so a globally installed Playwright works without a package.json.
+const { chromium } = createRequire(import.meta.url)("playwright");
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const bundle = join(root, "dist/manna.html");
+const shots = process.argv[2];
+const work = mkdtempSync(join(tmpdir(), "manna-e2e-"));
+const PASS = "grace and peace to you";
+
+const TEXT = `# Romans Study Series — Part 1
+
+## Justified by faith
+
+Paul opens with the gospel "promised beforehand through his prophets in the holy Scriptures" (Rom 1:2). The righteousness of God is revealed from faith for faith, as it is written, "The righteous shall live by faith" (Rom 1:17; Hab 2:4).
+
+> For God so loved the world, that he gave his only Son (Jn 3:16).
+
+## Questions for discussion
+
+- How does Rom 1:17 shape the argument of chapters 3 and 4?
+- Compare Rom 8:28 with Gen 50:20.
+- What does "according to the Scriptures" mean in 1 Cor 15:3?
+
+${"Grace and peace to you from God our Father and the Lord Jesus Christ. ".repeat(30)}
+
+All Scripture is breathed out by God and profitable for teaching (2 Tim 3:16). We know that for those who love God all things work together for good (Rom 8:28).`;
+
+/** 30 s mono 16 kHz voice-memo-like WAV. */
+function voiceWav() {
+  const rate = 16000, n = rate * 30, out = Buffer.alloc(44 + n * 2);
+  out.write("RIFF", 0); out.writeUInt32LE(36 + n * 2, 4); out.write("WAVEfmt ", 8);
+  out.writeUInt32LE(16, 16); out.writeUInt16LE(1, 20); out.writeUInt16LE(1, 22);
+  out.writeUInt32LE(rate, 24); out.writeUInt32LE(rate * 2, 28); out.writeUInt16LE(2, 32); out.writeUInt16LE(16, 34);
+  out.write("data", 36); out.writeUInt32LE(n * 2, 40);
+  let s = 7;
+  for (let i = 0; i < n; i++) {
+    const t = i / rate, phrase = t % 3;
+    s = (s * 1103515245 + 12345) & 0x7fffffff;
+    const v = phrase > 2.2 ? 0 : Math.sin((phrase / 2.2) * Math.PI) * (5000 * Math.sin(2 * Math.PI * 150 * t) + 1500 * Math.sin(2 * Math.PI * 450 * t) + 700 * (s / 0x7fffffff - 0.5));
+    out.writeInt16LE(Math.round(v), 44 + i * 2);
+  }
+  return out;
+}
+
+const browser = await chromium.launch();
+const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1180, height: 820 }, deviceScaleFactor: shots ? 2 : 1 });
+const page = await context.newPage();
+const external = [];
+page.on("request", (r) => { if (!/^(file|blob|data):/.test(r.url())) external.push(r.url()); });
+const errors = [];
+page.on("pageerror", (e) => errors.push(e.message));
+await page.goto(pathToFileURL(bundle).href);
+const shot = (name) => shots && page.screenshot({ path: join(shots, `${name}.png`) });
+
+// Cover images rendered in-page: a textured photo-like scene.
+const covers = await page.evaluate(async () => {
+  const make = async (w, h, type, quality) => {
+    const cv = new OffscreenCanvas(w, h), ctx = cv.getContext("2d");
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, "#8fb3d9"); g.addColorStop(0.35, "#dfe8ef"); g.addColorStop(0.36, "#6d7f4f"); g.addColorStop(1, "#3e4a2c");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+    const img = ctx.getImageData(0, 0, w, h);
+    let s = 1;
+    for (let i = 0; i < img.data.length; i += 4) {
+      const y = Math.floor(i / 4 / w), grain = y > h * 0.36 ? 26 : 3;
+      for (let c = 0; c < 3; c++) { s = (s * 1664525 + 1013904223) >>> 0; img.data[i + c] = Math.max(0, Math.min(255, img.data[i + c] + ((s / 2 ** 32) - 0.5) * grain)); }
+    }
+    ctx.putImageData(img, 0, 0);
+    for (let k = 0; k < 40; k++) { ctx.fillStyle = `hsl(${k * 37},35%,${30 + (k % 5) * 8}%)`; ctx.fillRect((k * 97) % w, h * 0.4 + ((k * 53) % (h * 0.5)), 40 + (k % 7) * 15, 30 + (k % 3) * 20); }
+    const blob = await cv.convertToBlob(type === "jpeg" ? { type: "image/jpeg", quality } : { type: "image/png" });
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  };
+  return { png: await make(1024, 768, "png"), jpeg: await make(1600, 1200, "jpeg", 0.9) };
+});
+writeFileSync(join(work, "garden.png"), Buffer.from(covers.png));
+writeFileSync(join(work, "holiday.jpg"), Buffer.from(covers.jpeg));
+writeFileSync(join(work, "note.wav"), voiceWav());
+
+// 1. Decoy is what loads.
+assert.equal(await page.title(), "Scratchpad");
+assert.ok(await page.isVisible("#decoy"));
+assert.ok(await page.isHidden("#app"));
+await shot("1-decoy");
+
+async function unlock(pass) {
+  await page.click("#settingsBtn");
+  await page.fill("#syncKey", pass);
+  await page.click("#syncBtn");
+  await page.waitForSelector("#app:not(.hidden)", { timeout: 30000 });
+}
+async function purge() {
+  await page.click("#purgeBtn");
+  await page.waitForSelector("#decoy:not(.hidden)");
+}
+
+// 2. Relay: split the study across three different carrier types.
+await unlock(PASS);
+await page.click("[data-tab=relay]");
+await page.fill("#composeText", TEXT);
+await page.setInputFiles("#covers", [join(work, "garden.png"), join(work, "holiday.jpg"), join(work, "note.wav")]);
+await page.click("#makeBtn");
+await page.waitForFunction(() => /^Done|safely holds|not survive|not a usable/.test(document.getElementById("composeLog").textContent), null, { timeout: 120000 });
+const composeLog = await page.textContent("#composeLog");
+assert.match(composeLog, /^Done\. 3 carrier/, composeLog);
+await shot("3-relay");
+const carriers = [];
+for (const link of await page.$$("#outputs a")) {
+  const [dl] = await Promise.all([page.waitForEvent("download"), link.click()]);
+  const path = join(work, dl.suggestedFilename());
+  await dl.saveAs(path);
+  carriers.push(path);
+}
+assert.deepEqual(carriers.map((p) => p.split(".").pop()).sort(), ["jpg", "png", "wav"]);
+for (const p of carriers) console.log(`carrier ${p.split("/").pop()}: ${statSync(p).size} B`);
+
+// 3. A messaging app re-compresses the JPEG at quality 75.
+const jpgPath = carriers.find((p) => p.endsWith(".jpg"));
+const recompressed = await page.evaluate(async (bytes) => {
+  const bmp = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
+  const cv = new OffscreenCanvas(bmp.width, bmp.height);
+  cv.getContext("2d").drawImage(bmp, 0, 0);
+  return Array.from(new Uint8Array(await (await cv.convertToBlob({ type: "image/jpeg", quality: 0.75 })).arrayBuffer()));
+}, Array.from(readFileSync(jpgPath)));
+writeFileSync(jpgPath, Buffer.from(recompressed));
+await purge();
+
+// 4. Wrong passphrase opens nothing.
+await unlock("not the key");
+await page.setInputFiles("#files", carriers);
+await page.waitForFunction(() => /carrier\(s\) opened/.test(document.getElementById("scanLog").textContent), null, { timeout: 60000 });
+assert.match(await page.textContent("#scanLog"), /^0 carrier\(s\) opened · 3 with nothing/);
+await purge();
+
+// 5. Right passphrase, two of three carriers: series stays locked.
+await unlock(PASS);
+await page.setInputFiles("#files", carriers.filter((p) => !p.endsWith(".wav")));
+await page.waitForFunction(() => /carrier\(s\) opened/.test(document.getElementById("scanLog").textContent), null, { timeout: 60000 });
+assert.match(await page.textContent("#seriesList"), /67% \(missing chunk 3 of 3\)/);
+await shot("4-partial");
+
+// 6. Add the voice memo: series completes and reads back exactly.
+await page.setInputFiles("#files", carriers.filter((p) => p.endsWith(".wav")));
+await page.waitForFunction(() => /Ready \(3\/3 carriers\)/.test(document.getElementById("seriesList").textContent), null, { timeout: 60000 });
+assert.match(await page.textContent("#seriesList"), /Romans Study Series — Part 1100% Ready \(3\/3 carriers\)/);
+await shot("5-library");
+await page.click("#seriesList button.primary");
+const read = await page.textContent("#reader");
+assert.ok(read.includes("The righteous shall live by faith"));
+assert.ok(read.includes("All Scripture is breathed out by God"));
+await page.fill("#search", "grace and peace");
+assert.equal(await page.textContent("#hits"), "30 matches");
+await page.fill("#search", "");
+await page.click('.cite:text("Rom 8:28")');
+assert.match(await page.textContent(".pop"), /Rom 8:28 — cited in 2 passages/);
+await shot("6-reader");
+await page.click("#themeBtn");
+await page.click("#larger");
+await page.keyboard.press("Escape");
+await page.click("#reader");
+
+// 7. Panic purge: back to the decoy with no plaintext in any storage.
+await page.keyboard.press("Escape");
+await page.keyboard.press("Escape");
+await page.waitForSelector("#decoy:not(.hidden)");
+const residue = await page.evaluate(async () => ({
+  local: localStorage.length,
+  session: sessionStorage.length,
+  idb: (await indexedDB.databases()).length,
+  caches: (await caches.keys().catch(() => [])).length,
+  dom: document.body.innerText.includes("righteous"),
+}));
+assert.deepEqual(residue, { local: 0, session: 0, idb: 0, caches: 0, dom: false });
+
+assert.deepEqual(external, [], "no network requests");
+assert.deepEqual(errors, [], "no page errors");
+await browser.close();
+console.log("e2e: all checks passed");
