@@ -15,6 +15,7 @@ pub mod frame;
 pub mod gf256;
 pub mod huffman;
 pub mod rs;
+pub mod stego;
 pub mod tokenizer;
 pub mod wasm_api;
 
@@ -29,3 +30,4 @@ pub use frame::{
 };
 pub use huffman::{build_code_lengths, CanonicalHuffman, MAX_CODE_BITS};
 pub use rs::{ReedSolomon, RsConfig, RsError};
+pub use stego::{derive_stego_key, StegoError};

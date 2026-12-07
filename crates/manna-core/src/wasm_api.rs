@@ -11,10 +11,11 @@ use core::cell::RefCell;
 
 use crate::codec::{compress, decompress, DEFAULT_MAX_DECOMPRESS_BYTES};
 use crate::corpus::TRAINING_CORPUS;
-use crate::crypto::KdfProfile;
+use crate::crypto::{DerivedKey, KdfProfile};
 use crate::dict::{StaticDict, DEFAULT_BPE_COUNT};
 use crate::frame::{pack_frame, unpack_frame, NONCE_LEN, SALT_LEN};
 use crate::rs::RsConfig;
+use crate::stego::{derive_stego_key, dsss, lsb, qim, StegoError};
 
 /// Simple single-threaded dictionary handle registry for C/WASM callers.
 struct DictRegistry {
@@ -275,4 +276,140 @@ pub unsafe extern "C" fn manna_unpack_frame(
         slice::from_raw_parts_mut(out_header, hdr.len()).copy_from_slice(&hdr);
     }
     export_vec(decoded.plaintext, out_len)
+}
+
+/// Derives the 32-byte per-session stego traversal key (`kdf_mode`: 0 Production, 1 FastTest).
+///
+/// # Safety
+/// `pass_ptr` must point to `pass_len` bytes; `out_len` must be null or writable.
+#[no_mangle]
+pub unsafe extern "C" fn manna_stego_key(
+    pass_ptr: *const u8,
+    pass_len: usize,
+    kdf_mode: u8,
+    out_len: *mut usize,
+) -> *mut u8 {
+    let kdf = if kdf_mode == 0 { KdfProfile::Production } else { KdfProfile::FastTest };
+    let pass = slice::from_raw_parts(pass_ptr, pass_len);
+    match derive_stego_key(pass, kdf) {
+        Ok(key) => export_vec(key.as_bytes().to_vec(), out_len),
+        Err(_) => core::ptr::null_mut(),
+    }
+}
+
+unsafe fn stego_key_arg(key_ptr: *const u8) -> DerivedKey {
+    let mut k = [0u8; 32];
+    k.copy_from_slice(slice::from_raw_parts(key_ptr, 32));
+    DerivedKey::from_bytes(k)
+}
+
+/// Status codes returned by the `*_embed` exports.
+fn embed_status(r: Result<(), StegoError>) -> i32 {
+    match r {
+        Ok(()) => 0,
+        Err(StegoError::CapacityExceeded { .. }) => 1,
+        Err(_) => 2,
+    }
+}
+
+/// Image carrier modes: `0` = Sobel-LSB (PNG), `1` = QIM-DCT (JPEG).
+/// Returns the safe payload capacity in bytes, or `-1` for an invalid carrier.
+///
+/// # Safety
+/// `rgba_ptr` must point to `rgba_len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn manna_image_capacity(mode: u8, rgba_ptr: *const u8, rgba_len: usize, w: u32, h: u32) -> i32 {
+    let rgba = slice::from_raw_parts(rgba_ptr, rgba_len);
+    let bits = if mode == 0 { lsb::capacity_bits(rgba, w, h) } else { qim::capacity_bits(rgba, w, h) };
+    bits.map_or(-1, |b| (b / 8) as i32)
+}
+
+/// Embeds `payload` into RGBA pixels in place. Returns 0 ok, 1 over capacity, 2 invalid carrier.
+///
+/// # Safety
+/// `key_ptr`: 32 bytes; buffers valid for their lengths.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn manna_image_embed(
+    mode: u8,
+    key_ptr: *const u8,
+    rgba_ptr: *mut u8,
+    rgba_len: usize,
+    w: u32,
+    h: u32,
+    payload_ptr: *const u8,
+    payload_len: usize,
+) -> i32 {
+    let key = stego_key_arg(key_ptr);
+    let rgba = slice::from_raw_parts_mut(rgba_ptr, rgba_len);
+    let payload = slice::from_raw_parts(payload_ptr, payload_len);
+    embed_status(if mode == 0 { lsb::embed(&key, rgba, w, h, payload) } else { qim::embed(&key, rgba, w, h, payload) })
+}
+
+/// Extracts a payload from RGBA pixels, or returns null if none is found under `key`.
+///
+/// # Safety
+/// `key_ptr`: 32 bytes; `rgba_ptr` valid for `rgba_len`; `out_len` writable.
+#[no_mangle]
+pub unsafe extern "C" fn manna_image_extract(
+    mode: u8,
+    key_ptr: *const u8,
+    rgba_ptr: *const u8,
+    rgba_len: usize,
+    w: u32,
+    h: u32,
+    out_len: *mut usize,
+) -> *mut u8 {
+    let key = stego_key_arg(key_ptr);
+    let rgba = slice::from_raw_parts(rgba_ptr, rgba_len);
+    let r = if mode == 0 { lsb::extract(&key, rgba, w, h) } else { qim::extract(&key, rgba, w, h) };
+    r.map_or(core::ptr::null_mut(), |v| export_vec(v, out_len))
+}
+
+/// Safe payload capacity in bytes of interleaved 16-bit PCM, or `-1` if invalid.
+///
+/// # Safety
+/// `pcm_ptr` must point to `samples` i16 values.
+#[no_mangle]
+pub unsafe extern "C" fn manna_audio_capacity(pcm_ptr: *const i16, samples: usize, channels: u16, rate: u32) -> i32 {
+    let pcm = slice::from_raw_parts(pcm_ptr, samples);
+    dsss::capacity_bits(pcm, channels, rate).map_or(-1, |b| (b / 8) as i32)
+}
+
+/// Embeds `payload` into interleaved 16-bit PCM in place. Returns 0 ok, 1 over capacity, 2 invalid.
+///
+/// # Safety
+/// `key_ptr`: 32 bytes; buffers valid for their lengths.
+#[no_mangle]
+pub unsafe extern "C" fn manna_audio_embed(
+    key_ptr: *const u8,
+    pcm_ptr: *mut i16,
+    samples: usize,
+    channels: u16,
+    rate: u32,
+    payload_ptr: *const u8,
+    payload_len: usize,
+) -> i32 {
+    let key = stego_key_arg(key_ptr);
+    let pcm = slice::from_raw_parts_mut(pcm_ptr, samples);
+    let payload = slice::from_raw_parts(payload_ptr, payload_len);
+    embed_status(dsss::embed(&key, pcm, channels, rate, payload))
+}
+
+/// Extracts a payload from interleaved 16-bit PCM, or null if none is found under `key`.
+///
+/// # Safety
+/// `key_ptr`: 32 bytes; `pcm_ptr` valid for `samples`; `out_len` writable.
+#[no_mangle]
+pub unsafe extern "C" fn manna_audio_extract(
+    key_ptr: *const u8,
+    pcm_ptr: *const i16,
+    samples: usize,
+    channels: u16,
+    rate: u32,
+    out_len: *mut usize,
+) -> *mut u8 {
+    let key = stego_key_arg(key_ptr);
+    let pcm = slice::from_raw_parts(pcm_ptr, samples);
+    dsss::extract(&key, pcm, channels, rate).map_or(core::ptr::null_mut(), |v| export_vec(v, out_len))
 }
