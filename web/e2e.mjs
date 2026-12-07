@@ -83,7 +83,37 @@ const covers = await page.evaluate(async () => {
   return { png: await make(1024, 768, "png"), jpeg: await make(1600, 1200, "jpeg", 0.9) };
 });
 writeFileSync(join(work, "garden.png"), Buffer.from(covers.png));
-writeFileSync(join(work, "holiday.jpg"), Buffer.from(covers.jpeg));
+/** Big-endian EXIF with camera tags plus identifying tags that must not reach the carrier. */
+function coverExif() {
+  const entries = [[0x010f, "Canon"], [0x0110, "Canon EOS 5D Mark IV"], [0x0131, "Adobe Lightroom 9.3"], [0x0132, "2020:08:10 16:48:56"]];
+  const n = entries.length + 1, dataAt = 8 + 2 + n * 12 + 4;
+  const tiff = Buffer.alloc(dataAt + 200);
+  tiff.write("MM", 0); tiff.writeUInt16BE(42, 2); tiff.writeUInt32BE(8, 4); tiff.writeUInt16BE(n, 8);
+  let data = dataAt;
+  entries.forEach(([id, str], i) => {
+    const e = 10 + i * 12;
+    tiff.writeUInt16BE(id, e); tiff.writeUInt16BE(2, e + 2); tiff.writeUInt32BE(str.length + 1, e + 4); tiff.writeUInt32BE(data, e + 8);
+    tiff.write(str + "\0", data); data += str.length + 2;
+  });
+  const g = 10 + entries.length * 12; // GPS IFD pointer
+  tiff.writeUInt16BE(0x8825, g); tiff.writeUInt16BE(4, g + 2); tiff.writeUInt32BE(1, g + 4); tiff.writeUInt32BE(data, g + 8);
+  const body = Buffer.concat([Buffer.from("Exif\0\0", "binary"), tiff.subarray(0, data + 8)]);
+  const len = Buffer.alloc(2); len.writeUInt16BE(body.length + 2);
+  return Buffer.concat([Buffer.from([0xff, 0xe1]), len, body]);
+}
+/** Lists EXIF tag ids of IFD0 and the Exif sub-IFD, with Make/Model values. */
+function exifTags(jpeg) {
+  const app1 = jpeg.indexOf(Buffer.from("Exif\0\0", "binary"));
+  assert.ok(app1 > 0, "carrier has an EXIF block");
+  const t = jpeg.subarray(app1 + 6), le = t.toString("latin1", 0, 2) === "II";
+  const u16 = (o) => (le ? t.readUInt16LE(o) : t.readUInt16BE(o)), u32 = (o) => (le ? t.readUInt32LE(o) : t.readUInt32BE(o));
+  const ifd = (at) => Array.from({ length: u16(at) }, (_, i) => at + 2 + i * 12).map((e) => ({ id: u16(e), count: u32(e + 4), v: u32(e + 8) }));
+  const ifd0 = ifd(u32(4)), exif = ifd(ifd0.find((e) => e.id === 0x8769).v);
+  const str = (id) => { const e = ifd0.find((x) => x.id === id); return e && t.toString("latin1", e.v, e.v + e.count - 1); };
+  return { ifd0: ifd0.map((e) => e.id), exif: exif.map((e) => e.id), make: str(0x010f), model: str(0x0110), size: [exif[2].v, exif[3].v] };
+}
+const jpegCover = Buffer.from(covers.jpeg);
+writeFileSync(join(work, "holiday.jpg"), Buffer.concat([jpegCover.subarray(0, 2), coverExif(), jpegCover.subarray(2)]));
 writeFileSync(join(work, "note.wav"), voiceWav());
 
 // 1. Decoy is what loads.
@@ -122,6 +152,16 @@ for (const link of await page.$$("#outputs a")) {
 }
 assert.deepEqual(carriers.map((p) => p.split(".").pop()).sort(), ["jpg", "png", "wav"]);
 for (const p of carriers) console.log(`carrier ${p.split("/").pop()}: ${statSync(p).size} B`);
+
+// 2b. JPEG carrier: neutral EXIF only (camera kept; software, date, GPS dropped).
+const exif = exifTags(readFileSync(carriers.find((p) => p.endsWith(".jpg"))));
+assert.deepEqual(exif, {
+  ifd0: [0x010f, 0x0110, 0x0112, 0x011a, 0x011b, 0x0128, 0x0213, 0x8769],
+  exif: [0x9000, 0xa001, 0xa002, 0xa003],
+  make: "Canon",
+  model: "Canon EOS 5D Mark IV",
+  size: [1600, 1200],
+});
 
 // 3. A messaging app re-compresses the JPEG at quality 75.
 const jpgPath = carriers.find((p) => p.endsWith(".jpg"));

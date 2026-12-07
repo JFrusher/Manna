@@ -375,13 +375,14 @@ async function readCarrier(file, asCover = false) {
     return { kind: "png", ...img };
   }
   const kind = buf[0] === 0xff && buf[1] === 0xd8 ? "jpeg" : "png";
+  const camera = kind === "jpeg" ? coverCamera(buf) : {};
   const bmp = await createImageBitmap(new Blob([buf]), { premultiplyAlpha: "none", colorSpaceConversion: "none" });
   const cv = new OffscreenCanvas(bmp.width, bmp.height);
   const ctx = cv.getContext("2d", { willReadFrequently: true });
   ctx.drawImage(bmp, 0, 0);
   bmp.close();
   const img = ctx.getImageData(0, 0, cv.width, cv.height);
-  return { kind, width: img.width, height: img.height, data: img.data };
+  return { kind, width: img.width, height: img.height, data: img.data, camera };
 }
 function parseWav(buf) {
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
@@ -596,11 +597,77 @@ function splitText(text, k) {
   return parts;
 }
 const coverName = (kind) => ({ wav: "memo", png: "IMG", jpeg: "IMG" }[kind]) + `_${1000 + Math.floor(Math.random() * 9000)}.` + ({ wav: "wav", png: "png", jpeg: "jpg" }[kind]);
+/* ---------- neutral EXIF ---------- */
+/* Make/Model from the cover's EXIF (no GPS, serials, software or dates are ever read). */
+function coverCamera(jpeg) {
+  for (let o = 2; o + 4 < jpeg.length && jpeg[o] === 0xff; ) {
+    const marker = jpeg[o + 1], len = (jpeg[o + 2] << 8) | jpeg[o + 3];
+    if (marker === 0xe1 && tag(jpeg, o + 4) === "Exif") {
+      const t = o + 10, dv = new DataView(jpeg.buffer, jpeg.byteOffset + t, len - 8), le = dv.getUint16(0) === 0x4949;
+      const ifd = dv.getUint32(4, le), out = {};
+      for (let i = 0, n = dv.getUint16(ifd, le); i < n; i++) {
+        const e = ifd + 2 + i * 12, id = dv.getUint16(e, le), count = dv.getUint32(e + 4, le);
+        if ((id === 0x010f || id === 0x0110) && dv.getUint16(e + 2, le) === 2 && count <= 64) {
+          const at = count <= 4 ? e + 8 : dv.getUint32(e + 8, le);
+          out[id] = String.fromCharCode(...new Uint8Array(dv.buffer, dv.byteOffset + at, count)).replace(/[^\x20-\x7e]/g, "");
+        }
+      }
+      return out;
+    }
+    if (marker === 0xda) break;
+    o += 2 + len;
+  }
+  return {};
+}
+/* APP1 segment: IFD0 (Make, Model, Orientation=1, 72 dpi, YCbCr centred) + Exif IFD (version, sRGB, size). */
+function neutralExif(width, height, camera) {
+  const ascii = (str) => [...str, "\0"].map((c) => c.charCodeAt(0));
+  const ifd0 = [];
+  if (camera[0x010f]) ifd0.push([0x010f, 2, ascii(camera[0x010f])]);
+  if (camera[0x0110]) ifd0.push([0x0110, 2, ascii(camera[0x0110])]);
+  ifd0.push([0x0112, 3, 1], [0x011a, 5, [72, 1]], [0x011b, 5, [72, 1]], [0x0128, 3, 2], [0x0213, 3, 1], [0x8769, 4, 0]);
+  const exif = [[0x9000, 7, ascii("0232").slice(0, 4)], [0xa001, 3, 1], [0xa002, 4, width], [0xa003, 4, height]];
+  const size = (ifd) => 2 + ifd.length * 12 + 4;
+  const extra = (ifd) => ifd.reduce((n, [, type, v]) => n + ((type === 2 || type === 7) && v.length > 4 ? v.length + (v.length & 1) : type === 5 ? 8 : 0), 0);
+  const tiffLen = 8 + size(ifd0) + extra(ifd0) + size(exif) + extra(exif);
+  const buf = new DataView(new ArrayBuffer(10 + tiffLen)), T = 10;
+  [0xff, 0xe1].forEach((b, i) => buf.setUint8(i, b));
+  buf.setUint16(2, 8 + tiffLen);
+  "Exif\0\0".split("").forEach((c, i) => buf.setUint8(4 + i, c.charCodeAt(0)));
+  buf.setUint16(T, 0x4949); buf.setUint16(T + 2, 42, true); buf.setUint32(T + 4, 8, true);
+  const exifAt = 8 + size(ifd0) + extra(ifd0);
+  ifd0[ifd0.length - 1][2] = exifAt;
+  const write = (at, ifd) => {
+    let data = at + size(ifd);
+    buf.setUint16(T + at, ifd.length, true);
+    ifd.forEach(([id, type, v], i) => {
+      const e = T + at + 2 + i * 12, count = type === 2 || type === 7 ? v.length : 1;
+      buf.setUint16(e, id, true); buf.setUint16(e + 2, type, true); buf.setUint32(e + 4, count, true);
+      if (type === 3) buf.setUint16(e + 8, v, true);
+      else if (type === 4) buf.setUint32(e + 8, v, true);
+      else if (type === 5) { buf.setUint32(e + 8, data, true); buf.setUint32(T + data, v[0], true); buf.setUint32(T + data + 4, v[1], true); data += 8; }
+      else if (v.length <= 4) v.forEach((b, k) => buf.setUint8(e + 8 + k, b));
+      else { buf.setUint32(e + 8, data, true); v.forEach((b, k) => buf.setUint8(T + data + k, b)); data += v.length + (v.length & 1); }
+    });
+    buf.setUint32(T + at + 2 + ifd.length * 12, 0, true);
+  };
+  write(8, ifd0);
+  write(exifAt, exif);
+  return new Uint8Array(buf.buffer);
+}
+/* Replaces the encoder's APP0/APP1 headers with the neutral EXIF block. */
+async function withExif(blob, width, height, camera) {
+  const jpeg = new Uint8Array(await blob.arrayBuffer());
+  let o = 2;
+  while (jpeg[o] === 0xff && (jpeg[o + 1] === 0xe0 || jpeg[o + 1] === 0xe1)) o += 2 + ((jpeg[o + 2] << 8) | jpeg[o + 3]);
+  return new Blob([jpeg.subarray(0, 2), neutralExif(width, height, camera), jpeg.subarray(o)], { type: "image/jpeg" });
+}
+
 async function encodeImage(img, kind) {
   if (kind === "png") return new Blob([S.core.pngEncode(img)], { type: "image/png" });
   const cv = new OffscreenCanvas(img.width, img.height);
   cv.getContext("2d").putImageData(new ImageData(img.data, img.width, img.height), 0, 0);
-  return cv.convertToBlob({ type: "image/jpeg", quality: 0.95 });
+  return withExif(await cv.convertToBlob({ type: "image/jpeg", quality: 0.95 }), img.width, img.height, img.camera);
 }
 $("makeBtn").onclick = async () => {
   const text = $("composeText").value, covers = [...$("covers").files], log = $("composeLog");
