@@ -12,6 +12,7 @@ use crate::codec::{compress, decompress, DEFAULT_MAX_DECOMPRESS_BYTES};
 use crate::crypto::{aead_decrypt, aead_encrypt, derive_key, CryptoError, DerivedKey, KdfProfile};
 use crate::dict::StaticDict;
 use crate::rs::{ReedSolomon, RsConfig, RsError};
+use zeroize::Zeroize;
 
 /// Size of the unencrypted random salt (`0x00..0x10`).
 pub const SALT_LEN: usize = 16;
@@ -23,6 +24,9 @@ pub const ENC_HEADER_LEN: usize = 12;
 pub const TAG_LEN: usize = 16;
 /// Minimum authenticated pre-FEC frame size (`16 + 12 + 12 + 0 + 16 = 56` bytes).
 pub const MIN_AUTH_FRAME_LEN: usize = SALT_LEN + NONCE_LEN + ENC_HEADER_LEN + TAG_LEN;
+
+/// `EncHeader::flags` bit: the payload is stored as-is, without the text codec (parity chunks).
+pub const FLAG_RAW: u16 = 0x0001;
 
 /// 12-byte encrypted chunk metadata header (`ENC_HEADER` in `SPEC.md` Section 4.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,8 +161,8 @@ pub fn pack_frame_with_key(
     flags: u16,
     rs_config: RsConfig,
 ) -> Result<Vec<u8>, FrameError> {
-    let compressed = compress(dict, plaintext)?;
-    pack_compressed_with_key(
+    let mut compressed = if flags & FLAG_RAW != 0 { plaintext.to_vec() } else { compress(dict, plaintext)? };
+    let frame = pack_compressed_with_key(
         &compressed,
         key,
         salt,
@@ -168,7 +172,9 @@ pub fn pack_frame_with_key(
         total_chunks,
         flags,
         rs_config,
-    )
+    );
+    compressed.zeroize(); // decodable with the public dictionary alone
+    frame
 }
 
 /// Wraps an already-compressed payload with `ENC_HEADER`, ChaCha20-Poly1305 AEAD, and RS parity.
@@ -204,7 +210,9 @@ pub fn pack_compressed_with_key(
     aad[..SALT_LEN].copy_from_slice(salt);
     aad[SALT_LEN..].copy_from_slice(nonce);
 
-    let ct_and_tag = aead_encrypt(key, nonce, &aad, &aead_plaintext)?;
+    let ct_and_tag = aead_encrypt(key, nonce, &aad, &aead_plaintext);
+    aead_plaintext.zeroize();
+    let ct_and_tag = ct_and_tag?;
 
     let mut auth_frame = Vec::with_capacity(SALT_LEN + NONCE_LEN + ct_and_tag.len());
     auth_frame.extend_from_slice(salt);
@@ -275,22 +283,27 @@ fn unpack_auth_frame_with_key(
     let ct_and_tag = &auth_frame[SALT_LEN + NONCE_LEN..];
 
     // Authenticate & decrypt atomically; returns Err(CryptoError::AuthFailed) with zero leakage.
-    let decrypted = aead_decrypt(key, &nonce, aad, ct_and_tag)?;
+    let mut decrypted = aead_decrypt(key, &nonce, aad, ct_and_tag)?;
     if decrypted.len() < ENC_HEADER_LEN {
         return Err(FrameError::MalformedFrame);
     }
 
     let header = EncHeader::from_bytes(&decrypted[0..ENC_HEADER_LEN])?;
     let compressed = &decrypted[ENC_HEADER_LEN..];
-    if compressed.len() != header.payload_len as usize {
-        return Err(FrameError::MalformedFrame);
-    }
-
-    let plaintext = decompress(dict, compressed, DEFAULT_MAX_DECOMPRESS_BYTES)?;
+    let plaintext = if compressed.len() != header.payload_len as usize {
+        Err(FrameError::MalformedFrame)
+    } else if header.flags & FLAG_RAW != 0 {
+        Ok(compressed.to_vec())
+    } else {
+        decompress(dict, compressed, DEFAULT_MAX_DECOMPRESS_BYTES).map_err(FrameError::from)
+    };
+    let compressed_len = compressed.len();
+    decrypted.zeroize();
+    let plaintext = plaintext?;
     Ok(DecodedFrame {
         header,
         plaintext,
         rs_corrected_symbols,
-        compressed_len: compressed.len(),
+        compressed_len,
     })
 }

@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+
+      - name: Install ffmpeg (lossy-audio tests)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Rust tests
+        run: cargo test --release --workspace
+      - name: no_std build (codec, crypto, FEC)
+        run: cargo rustc -p manna-core --no-default-features --lib --crate-type rlib --target wasm32-unknown-unknown
+
+      - name: Build single-file bundle
+        run: node web/build.mjs
+
+      - name: Install Playwright Chromium
+        run: npm install --no-save playwright && npx playwright install --with-deps chromium
+
+      - name: Browser end-to-end test
+        run: node web/e2e.mjs
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manna-html
+          path: dist/manna.html

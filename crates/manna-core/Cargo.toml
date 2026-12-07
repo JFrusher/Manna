@@ -3,7 +3,7 @@ name = "manna-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Core compression, Argon2id/ChaCha20-Poly1305 framing, and Reed-Solomon FEC codec for Manna/Biblite"
+description = "Core compression, Argon2id/ChaCha20-Poly1305 framing, Reed-Solomon FEC and steganography engines for Manna"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -12,8 +12,17 @@ crate-type = ["cdylib", "rlib"]
 chacha20poly1305.workspace = true
 argon2.workspace = true
 zeroize.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+chacha20.workspace = true
+miniz_oxide.workspace = true
+
+[dev-dependencies]
+jpeg-encoder = "0.6"
+jpeg-decoder = "0.3"
+claxon = "0.4"
+png = "0.17"
 
 [features]
 default = ["std"]
 std = []
-wasm-exports = []

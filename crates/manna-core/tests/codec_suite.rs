@@ -6,7 +6,7 @@ use manna_core::corpus::{BENCH_FIXTURE_10KB, TRAINING_CORPUS};
 use manna_core::dict::MAX_DICT_BYTES;
 use manna_core::{
     compress, decompress, decompress_into_slice, derive_key, pack_frame, pack_frame_with_key,
-    unpack_frame, unpack_frame_with_key, CryptoError, FrameError, KdfProfile, RsConfig, RsError,
+    unpack_frame, unpack_frame_with_key, CryptoError, FrameError, KdfProfile, FLAG_RAW, RsConfig, RsError,
     StaticDict, DEFAULT_BPE_COUNT,
 };
 
@@ -377,4 +377,33 @@ fn configurable_rs_overhead_and_c_ffi_roundtrip() {
         manna_core::wasm_api::manna_free(out_ptr, out_len);
         manna_core::wasm_api::manna_dict_free(handle);
     }
+}
+
+/// Parity chunks are XOR bytes, not text: every byte value must survive the codec.
+#[test]
+fn arbitrary_binary_round_trips() {
+    let dict = build_test_dict();
+    let mut s = 0x9E37_79B9u32;
+    let bytes: Vec<u8> = (0..4096)
+        .map(|i| {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            if i < 256 { i as u8 } else { s as u8 }
+        })
+        .collect();
+    let packed = compress(&dict, &bytes).unwrap();
+    println!("[binary] 4096 B -> {} B", packed.len());
+    assert_eq!(decompress(&dict, &packed, 1 << 20).unwrap(), bytes);
+}
+
+/// Raw frames (parity chunks) skip the codec: XOR of compressed streams is incompressible
+/// (measured: compressing it costs 1.75x its size), so it is stored as-is.
+#[test]
+fn raw_flag_frame_stores_payload_verbatim() {
+    let dict = build_test_dict();
+    let bytes: Vec<u8> = (0..=255u8).cycle().take(1000).collect();
+    let frame = pack_frame(&dict, &bytes, b"pw", &[1; 16], &[2; 12], 7, 3, 3, FLAG_RAW, KdfProfile::FastTest, RsConfig::STANDARD_255_223).unwrap();
+    let d = unpack_frame(&dict, &frame, b"pw", KdfProfile::FastTest, RsConfig::STANDARD_255_223, &[]).unwrap();
+    assert_eq!((d.plaintext.as_slice(), d.compressed_len, d.header.flags), (bytes.as_slice(), 1000, FLAG_RAW));
 }

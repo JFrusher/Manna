@@ -16,7 +16,7 @@ use manna_core::{
 
 fn print_usage() {
     eprintln!(
-        "manna-cli — Manna/Biblite Milestone 1 Codec CLI\n\
+        "manna-cli — Manna Milestone 1 Codec CLI\n\
          \n\
          USAGE:\n\
            manna-cli train-dict [--corpus <path>] [--out <dict_v1.bin>]\n\
