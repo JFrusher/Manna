@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 
 // require() honours NODE_PATH, so a globally installed Playwright works without a package.json.
-const { chromium } = createRequire(import.meta.url)("playwright");
+const { chromium, devices } = createRequire(import.meta.url)("playwright");
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const bundle = join(root, "dist/manna.html");
@@ -263,6 +263,28 @@ assert.match(await page.textContent("#seriesList"), /100% Ready \(2\/2 carriers,
 await page.click("#seriesList button.primary");
 assert.equal(await page.evaluate("current.text"), TEXT);
 await purge();
+
+// 9. Phone viewport: no view scrolls sideways, and the series opens and reads.
+const phone = await (await browser.newContext({ ...devices["iPhone 13"], ...(shots ? {} : { deviceScaleFactor: 1 }) })).newPage();
+phone.on("pageerror", (e) => errors.push(e.message));
+phone.on("request", (r) => { if (!/^(file|blob|data):/.test(r.url())) external.push(r.url()); });
+await phone.goto(pathToFileURL(bundle).href);
+const overflow = () => phone.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+const views = { decoy: await overflow() };
+await phone.click("#settingsBtn");
+await phone.fill("#syncKey", PASS);
+await phone.click("#syncBtn");
+await phone.waitForSelector("#app:not(.hidden)", { timeout: 30000 });
+await phone.setInputFiles("#files", kept);
+await phone.waitForFunction(() => /Ready/.test(document.getElementById("seriesList").textContent), null, { timeout: 60000 });
+views.library = await overflow();
+await phone.click("[data-tab=relay]");
+views.relay = await overflow();
+await phone.click("[data-tab=library]");
+await phone.click("#seriesList button.primary");
+views.reader = await overflow();
+if (shots) await phone.screenshot({ path: join(shots, "7-phone-reader.png") });
+assert.deepEqual(views, { decoy: 0, library: 0, relay: 0, reader: 0 }, "horizontal overflow on phone");
 
 assert.deepEqual(external, [], "no network requests");
 assert.deepEqual(errors, [], "no page errors");
