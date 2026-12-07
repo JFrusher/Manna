@@ -1,0 +1,38 @@
+# Rust / Cargo build outputs
+/target/
+**/*.rs.bk
+*.pdb
+*.dSYM/
+
+# WebAssembly & JS/HTML single-file bundle outputs
+pkg/
+wasm-pack/
+dist/
+*.wasm
+!tests/fixtures/*.wasm
+manna.html
+notes.html
+recipes.html
+
+# IDE & Editor files
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+.idea/
+*.swp
+*.swo
+*~
+
+# OS & Temporary files
+.DS_Store
+Thumbs.db
+*.tmp
+*.log
+*.bak
+
+# Local test/benchmark output dumps (keep fixtures & golden dictionaries)
+/bench_out/
+/test_artifacts/
+*.mn.out

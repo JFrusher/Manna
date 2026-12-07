@@ -1,0 +1,278 @@
+//! Clean C/WASM ABI exports for `manna-core`.
+//!
+//! All returned heap buffers are prefixed or tracked via `manna_free(ptr, len)`.
+//! Zero external `std` runtime dependencies.
+
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
+use alloc::slice;
+use alloc::vec::Vec;
+use core::cell::RefCell;
+
+use crate::codec::{compress, decompress, DEFAULT_MAX_DECOMPRESS_BYTES};
+use crate::corpus::TRAINING_CORPUS;
+use crate::crypto::KdfProfile;
+use crate::dict::{StaticDict, DEFAULT_BPE_COUNT};
+use crate::frame::{pack_frame, unpack_frame, NONCE_LEN, SALT_LEN};
+use crate::rs::RsConfig;
+
+/// Simple single-threaded dictionary handle registry for C/WASM callers.
+struct DictRegistry {
+    next_id: u32,
+    dicts: BTreeMap<u32, StaticDict>,
+}
+
+impl DictRegistry {
+    const fn new() -> Self {
+        Self {
+            next_id: 1,
+            dicts: BTreeMap::new(),
+        }
+    }
+}
+
+struct SyncCell<T>(RefCell<T>);
+// SAFETY: wasm32-unknown-unknown without atomics is single-threaded; native FFI callers
+// using C exports are responsible for synchronizing handle access if multi-threaded.
+unsafe impl<T> Sync for SyncCell<T> {}
+
+static REGISTRY: SyncCell<DictRegistry> = SyncCell(RefCell::new(DictRegistry::new()));
+
+/// Allocates `len` bytes in guest memory and returns a pointer (or null if `len == 0`).
+#[no_mangle]
+pub extern "C" fn manna_alloc(len: usize) -> *mut u8 {
+    if len == 0 {
+        return core::ptr::null_mut();
+    }
+    let mut vec = Vec::<u8>::with_capacity(len);
+    let ptr = vec.as_mut_ptr();
+    core::mem::forget(vec);
+    ptr
+}
+
+/// Frees a buffer previously allocated by `manna_alloc` or returned by a `manna_*` API.
+///
+/// # Safety
+/// `ptr` must have been allocated with exact capacity `len` via `manna_alloc` / `manna_*`.
+#[no_mangle]
+pub unsafe extern "C" fn manna_free(ptr: *mut u8, len: usize) {
+    if ptr.is_null() || len == 0 {
+        return;
+    }
+    let _ = Vec::from_raw_parts(ptr, 0, len);
+}
+
+fn export_vec(mut buf: Vec<u8>, out_len: *mut usize) -> *mut u8 {
+    buf.shrink_to_fit();
+    let len = buf.len();
+    if !out_len.is_null() {
+        unsafe { *out_len = len };
+    }
+    if len == 0 {
+        return core::ptr::null_mut();
+    }
+    let boxed = buf.into_boxed_slice();
+    Box::into_raw(boxed) as *mut u8
+}
+
+/// Loads a serialized `dict_v1.bin` into the handle registry, returning a handle `>= 1` (or `0` on error).
+///
+/// # Safety
+/// `dict_ptr` must point to `dict_len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn manna_dict_load(dict_ptr: *const u8, dict_len: usize) -> u32 {
+    if dict_ptr.is_null() || dict_len == 0 {
+        return 0;
+    }
+    let bytes = slice::from_raw_parts(dict_ptr, dict_len);
+    let Ok(dict) = StaticDict::from_bytes(bytes) else {
+        return 0;
+    };
+    let mut reg = REGISTRY.0.borrow_mut();
+    let id = reg.next_id;
+    reg.next_id = reg.next_id.wrapping_add(1).max(1);
+    reg.dicts.insert(id, dict);
+    id
+}
+
+/// Trains the default built-in `dict_v1.bin` offline and returns its serialized bytes.
+///
+/// # Safety
+/// `out_len` must be null or writable.
+#[no_mangle]
+pub unsafe extern "C" fn manna_dict_train_default(out_len: *mut usize) -> *mut u8 {
+    let Ok(dict) = StaticDict::train(TRAINING_CORPUS, DEFAULT_BPE_COUNT) else {
+        return core::ptr::null_mut();
+    };
+    let Ok(bytes) = dict.to_bytes() else {
+        return core::ptr::null_mut();
+    };
+    export_vec(bytes, out_len)
+}
+
+/// Releases a loaded dictionary handle.
+#[no_mangle]
+pub extern "C" fn manna_dict_free(handle: u32) {
+    REGISTRY.0.borrow_mut().dicts.remove(&handle);
+}
+
+/// Compresses `in_len` bytes at `in_ptr` using `dict_handle`.
+///
+/// # Safety
+/// `in_ptr` must point to `in_len` valid bytes; `out_len` must be valid/writable.
+#[no_mangle]
+pub unsafe extern "C" fn manna_compress(
+    dict_handle: u32,
+    in_ptr: *const u8,
+    in_len: usize,
+    out_len: *mut usize,
+) -> *mut u8 {
+    if in_ptr.is_null() {
+        return core::ptr::null_mut();
+    }
+    let reg = REGISTRY.0.borrow();
+    let Some(dict) = reg.dicts.get(&dict_handle) else {
+        return core::ptr::null_mut();
+    };
+    let input = slice::from_raw_parts(in_ptr, in_len);
+    let Ok(compressed) = compress(dict, input) else {
+        return core::ptr::null_mut();
+    };
+    export_vec(compressed, out_len)
+}
+
+/// Decompresses `in_len` bytes at `in_ptr` using `dict_handle`.
+///
+/// # Safety
+/// `in_ptr` must point to `in_len` valid bytes; `out_len` must be valid/writable.
+#[no_mangle]
+pub unsafe extern "C" fn manna_decompress(
+    dict_handle: u32,
+    in_ptr: *const u8,
+    in_len: usize,
+    out_len: *mut usize,
+) -> *mut u8 {
+    if in_ptr.is_null() {
+        return core::ptr::null_mut();
+    }
+    let reg = REGISTRY.0.borrow();
+    let Some(dict) = reg.dicts.get(&dict_handle) else {
+        return core::ptr::null_mut();
+    };
+    let input = slice::from_raw_parts(in_ptr, in_len);
+    let Ok(plain) = decompress(dict, input, DEFAULT_MAX_DECOMPRESS_BYTES) else {
+        return core::ptr::null_mut();
+    };
+    export_vec(plain, out_len)
+}
+
+/// Compresses, encrypts (Argon2id + ChaCha20-Poly1305), and RS-protects a plaintext payload.
+/// `kdf_mode == 0` selects `Production` (`32 MiB / 3 iter`); `1` selects `FastTest`.
+///
+/// # Safety
+/// Input pointers must be valid for their respective lengths (`salt_ptr`: 16 B, `nonce_ptr`: 12 B).
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn manna_pack_frame(
+    dict_handle: u32,
+    plain_ptr: *const u8,
+    plain_len: usize,
+    pass_ptr: *const u8,
+    pass_len: usize,
+    salt_ptr: *const u8,
+    nonce_ptr: *const u8,
+    series_id: u32,
+    chunk_idx: u16,
+    total_chunks: u16,
+    flags: u16,
+    rs_nsym: u8,
+    kdf_mode: u8,
+    out_len: *mut usize,
+) -> *mut u8 {
+    if plain_ptr.is_null() || pass_ptr.is_null() || salt_ptr.is_null() || nonce_ptr.is_null() {
+        return core::ptr::null_mut();
+    }
+    let reg = REGISTRY.0.borrow();
+    let Some(dict) = reg.dicts.get(&dict_handle) else {
+        return core::ptr::null_mut();
+    };
+    let Ok(rs_cfg) = RsConfig::new(rs_nsym) else {
+        return core::ptr::null_mut();
+    };
+    let kdf = if kdf_mode == 0 {
+        KdfProfile::Production
+    } else {
+        KdfProfile::FastTest
+    };
+
+    let plain = slice::from_raw_parts(plain_ptr, plain_len);
+    let pass = slice::from_raw_parts(pass_ptr, pass_len);
+    let mut salt = [0u8; SALT_LEN];
+    salt.copy_from_slice(slice::from_raw_parts(salt_ptr, SALT_LEN));
+    let mut nonce = [0u8; NONCE_LEN];
+    nonce.copy_from_slice(slice::from_raw_parts(nonce_ptr, NONCE_LEN));
+
+    let Ok(frame) = pack_frame(
+        dict,
+        plain,
+        pass,
+        &salt,
+        &nonce,
+        series_id,
+        chunk_idx,
+        total_chunks,
+        flags,
+        kdf,
+        rs_cfg,
+    ) else {
+        return core::ptr::null_mut();
+    };
+    export_vec(frame, out_len)
+}
+
+/// RS-recovers, authenticates, decrypts, and decompresses a wire frame.
+/// If `out_header` is non-null, writes the 12-byte decoded `EncHeader`.
+///
+/// # Safety
+/// Pointers must be valid for their respective lengths (`out_header`: 12 B if non-null).
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn manna_unpack_frame(
+    dict_handle: u32,
+    frame_ptr: *const u8,
+    frame_len: usize,
+    pass_ptr: *const u8,
+    pass_len: usize,
+    rs_nsym: u8,
+    kdf_mode: u8,
+    out_header: *mut u8,
+    out_len: *mut usize,
+) -> *mut u8 {
+    if frame_ptr.is_null() || pass_ptr.is_null() {
+        return core::ptr::null_mut();
+    }
+    let reg = REGISTRY.0.borrow();
+    let Some(dict) = reg.dicts.get(&dict_handle) else {
+        return core::ptr::null_mut();
+    };
+    let Ok(rs_cfg) = RsConfig::new(rs_nsym) else {
+        return core::ptr::null_mut();
+    };
+    let kdf = if kdf_mode == 0 {
+        KdfProfile::Production
+    } else {
+        KdfProfile::FastTest
+    };
+
+    let frame = slice::from_raw_parts(frame_ptr, frame_len);
+    let pass = slice::from_raw_parts(pass_ptr, pass_len);
+
+    let Ok(decoded) = unpack_frame(dict, frame, pass, kdf, rs_cfg, &[]) else {
+        return core::ptr::null_mut();
+    };
+    if !out_header.is_null() {
+        let hdr = decoded.header.to_bytes();
+        slice::from_raw_parts_mut(out_header, hdr.len()).copy_from_slice(&hdr);
+    }
+    export_vec(decoded.plaintext, out_len)
+}
