@@ -62,6 +62,6 @@ DSSS clipping did not reproduce on random full-scale or hard-clipped audio (16 k
 
 ## Accepted risks (design, not defects)
 
-- **Fixed stego salt.** A per-file salt would need a detectable marker. One Argon2 run per passphrase guess therefore tests every seized file at once. The defence is passphrase length.
+- **Fixed stego salt.** A per-file salt would need a detectable marker. One Argon2 run per passphrase guess therefore tests every seized file at once. The defence is key strength: since Phase 1 the app and CLI accept only keys of 5+ distinct words from a 7,773-word list (about 64 bits when generated).
 - **Steganalysis.** Statistical detectability was not measured against modern detectors (for example SRNet or a rich-model ensemble). Embedding rates follow the spec's ceilings, not a measured detection rate.
 - **JS strings.** Immutable string copies of decrypted text remain until garbage collection.
