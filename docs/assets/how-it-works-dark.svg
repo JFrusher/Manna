@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1258" height="800" viewBox="0 0 1258 800" role="img">
+<style>
+text{font-family:'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif;fill:#ece3d0}
+.m{fill:#a8997f} .g{fill:#e0b45a} .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.cap{font-size:13px;letter-spacing:.18em;fill:#a8997f}
+@keyframes hl{0%,8%{opacity:0}2%,5%{opacity:1}}
+</style>
+<rect x="0.5" y="0.5" width="1257" height="799" rx="18" fill="#15120e" stroke="#3a3227"/>
+
+<defs><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#a8997f"/></marker></defs>
+<text x="56" y="62" font-size="32" font-weight="600">How a psalm travels</text>
+<text x="56" y="94" font-size="17" class="m">Real numbers from Manna's engine hiding Psalm 23 in a photo. The same Rust code runs in the browser as WebAssembly.</text>
+<text x="56" y="142" class="cap">SENDER · RELAY TAB</text>
+<text x="56" y="502" class="cap">RECIPIENT · LIBRARY TAB</text>
+<path d="M 30 254 H 1228 V 614 H 30" fill="none" stroke="#3a3227" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/>
+<g><circle r="16" fill="#e0b45a" opacity=".25"/><circle r="9" fill="#e0b45a"/>
+<animateMotion dur="12s" repeatCount="indefinite" path="M 30 254 H 1228 V 614 H 30" keyPoints="0;1;1" keyTimes="0;0.833;1" calcMode="linear"/></g>
+<line x1="323" y1="254" x2="341" y2="254" stroke="#a8997f" stroke-width="2" marker-end="url(#ah)"/><line x1="615" y1="254" x2="633" y2="254" stroke="#a8997f" stroke-width="2" marker-end="url(#ah)"/><line x1="907" y1="254" x2="925" y2="254" stroke="#a8997f" stroke-width="2" marker-end="url(#ah)"/><line x1="343" y1="614" x2="325" y2="614" stroke="#a8997f" stroke-width="2" marker-end="url(#ah)"/><line x1="635" y1="614" x2="617" y2="614" stroke="#a8997f" stroke-width="2" marker-end="url(#ah)"/><line x1="927" y1="614" x2="909" y2="614" stroke="#a8997f" stroke-width="2" marker-end="url(#ah)"/>
+<g transform="translate(56 380)">
+  <rect width="1138" height="80" rx="12" fill="#3b3020"/>
+  <g transform="translate(26 20)">
+    <rect width="56" height="40" rx="5" fill="#1e1a14" stroke="#a8997f" stroke-width="1.5"/>
+    <circle cx="38" cy="14" r="6" fill="#e0b45a"/>
+    <path d="M4 36 L20 20 L30 30 L38 24 L52 36 Z" fill="#a8997f"/>
+  </g>
+  <text x="104" y="36" font-size="19" font-weight="600">Sent as an ordinary photo</text>
+  <text x="104" y="60" font-size="15" class="m">AirDrop · Bluetooth · USB · SD card · messaging apps (JPEG carriers survive re-compression)</text>
+</g>
+<g>
+<rect x="56" y="156" width="262" height="196" rx="14" fill="#1e1a14" stroke="#3a3227"/>
+<rect x="56" y="156" width="262" height="196" rx="14" fill="none" stroke="#e0b45a" stroke-width="2.5" opacity="0" style="animation:hl 12s 0.22s infinite"/>
+<circle cx="88" cy="190" r="15" fill="#3b3020"/>
+<text x="88" y="196" font-size="16" font-weight="700" text-anchor="middle" class="g">1</text>
+<text x="114" y="197" font-size="21" font-weight="600">Write</text>
+<text x="76" y="238" font-size="15" class="m">Psalm 23 in Markdown</text><text x="76" y="260" font-size="15" class="">733 bytes of text</text><text x="76" y="282" font-size="15" class="m">“The LORD is my shepherd;</text><text x="76" y="304" font-size="15" class="m">  I shall not want.”</text></g>
+<g>
+<rect x="348" y="156" width="262" height="196" rx="14" fill="#1e1a14" stroke="#3a3227"/>
+<rect x="348" y="156" width="262" height="196" rx="14" fill="none" stroke="#e0b45a" stroke-width="2.5" opacity="0" style="animation:hl 12s 1.28s infinite"/>
+<circle cx="380" cy="190" r="15" fill="#3b3020"/>
+<text x="380" y="196" font-size="16" font-weight="700" text-anchor="middle" class="g">2</text>
+<text x="406" y="197" font-size="21" font-weight="600">Compress</text>
+<text x="368" y="238" font-size="15" class="m">Biblical codec: 66 book</text><text x="368" y="260" font-size="15" class="m">names, 4,096 phrases</text><text x="368" y="282" font-size="15" class="">359 bytes (−51%)</text><text x="368" y="304" font-size="15" class="mono m">de bc d9 84 2e 58 b7 16</text></g>
+<g>
+<rect x="640" y="156" width="262" height="196" rx="14" fill="#1e1a14" stroke="#3a3227"/>
+<rect x="640" y="156" width="262" height="196" rx="14" fill="none" stroke="#e0b45a" stroke-width="2.5" opacity="0" style="animation:hl 12s 2.34s infinite"/>
+<circle cx="672" cy="190" r="15" fill="#3b3020"/>
+<text x="672" y="196" font-size="16" font-weight="700" text-anchor="middle" class="g">3</text>
+<text x="698" y="197" font-size="21" font-weight="600">Encrypt</text>
+<text x="660" y="238" font-size="15" class="m">Argon2id key from passphrase</text><text x="660" y="260" font-size="15" class="m">ChaCha20-Poly1305 + tag</text><text x="660" y="282" font-size="15" class="m">Reed–Solomon repair bytes</text><text x="660" y="304" font-size="15" class="">479 bytes of noise</text></g>
+<g>
+<rect x="932" y="156" width="262" height="196" rx="14" fill="#1e1a14" stroke="#3a3227"/>
+<rect x="932" y="156" width="262" height="196" rx="14" fill="none" stroke="#e0b45a" stroke-width="2.5" opacity="0" style="animation:hl 12s 3.40s infinite"/>
+<circle cx="964" cy="190" r="15" fill="#3b3020"/>
+<text x="964" y="196" font-size="16" font-weight="700" text-anchor="middle" class="g">4</text>
+<text x="990" y="197" font-size="21" font-weight="600">Hide</text>
+<text x="952" y="238" font-size="15" class="m">Keyed spots in edge pixels</text><text x="952" y="260" font-size="15" class="m">2 low bits per colour</text><text x="952" y="282" font-size="15" class="">638 of 2.7M pixels move</text><text x="952" y="304" font-size="15" class="m">by at most ±3</text></g>
+<g>
+<rect x="56" y="516" width="262" height="196" rx="14" fill="#1e1a14" stroke="#3a3227"/>
+<rect x="56" y="516" width="262" height="196" rx="14" fill="none" stroke="#e0b45a" stroke-width="2.5" opacity="0" style="animation:hl 12s 9.08s infinite"/>
+<circle cx="88" cy="550" r="15" fill="#3b3020"/>
+<text x="88" y="556" font-size="16" font-weight="700" text-anchor="middle" class="g">8</text>
+<text x="114" y="557" font-size="21" font-weight="600">Read</text>
+<text x="76" y="598" font-size="15" class="m">Rendered in memory only</text><text x="76" y="620" font-size="15" class="m">Search, cross-references</text><text x="76" y="642" font-size="15" class="m">Purge wipes every buffer</text><text x="76" y="664" font-size="15" class="m">Nothing written to disk</text></g>
+<g>
+<rect x="348" y="516" width="262" height="196" rx="14" fill="#1e1a14" stroke="#3a3227"/>
+<rect x="348" y="516" width="262" height="196" rx="14" fill="none" stroke="#e0b45a" stroke-width="2.5" opacity="0" style="animation:hl 12s 8.02s infinite"/>
+<circle cx="380" cy="550" r="15" fill="#3b3020"/>
+<text x="380" y="556" font-size="16" font-weight="700" text-anchor="middle" class="g">7</text>
+<text x="406" y="557" font-size="21" font-weight="600">Verify</text>
+<text x="368" y="598" font-size="15" class="m">Poly1305 tag must match</text><text x="368" y="620" font-size="15" class="m">Reed–Solomon fixes damage</text><text x="368" y="642" font-size="15" class="m">Chunks reassemble by</text><text x="368" y="664" font-size="15" class="m">series and index</text></g>
+<g>
+<rect x="640" y="516" width="262" height="196" rx="14" fill="#1e1a14" stroke="#3a3227"/>
+<rect x="640" y="516" width="262" height="196" rx="14" fill="none" stroke="#e0b45a" stroke-width="2.5" opacity="0" style="animation:hl 12s 6.96s infinite"/>
+<circle cx="672" cy="550" r="15" fill="#3b3020"/>
+<text x="672" y="556" font-size="16" font-weight="700" text-anchor="middle" class="g">6</text>
+<text x="698" y="557" font-size="21" font-weight="600">Find</text>
+<text x="660" y="598" font-size="15" class="m">Same key → same spots</text><text x="660" y="620" font-size="15" class="m">Web Workers scan files</text><text x="660" y="642" font-size="15" class="m">Wrong key: nothing found,</text><text x="660" y="664" font-size="15" class="m">the file looks untouched</text></g>
+<g>
+<rect x="932" y="516" width="262" height="196" rx="14" fill="#1e1a14" stroke="#3a3227"/>
+<rect x="932" y="516" width="262" height="196" rx="14" fill="none" stroke="#e0b45a" stroke-width="2.5" opacity="0" style="animation:hl 12s 5.90s infinite"/>
+<circle cx="964" cy="550" r="15" fill="#3b3020"/>
+<text x="964" y="556" font-size="16" font-weight="700" text-anchor="middle" class="g">5</text>
+<text x="990" y="557" font-size="21" font-weight="600">Unlock</text>
+<text x="952" y="598" font-size="15" class="m">manna.html looks like</text><text x="952" y="620" font-size="15" class="m">a plain notes app</text><text x="952" y="642" font-size="15" class="m">Settings → “Sync key”</text><text x="952" y="664" font-size="15" class="m">opens the library</text></g>
+<text x="56" y="766" font-size="15" class="m">No server, no account, no network: the page's Content Security Policy blocks every outbound request.</text>
+</svg>

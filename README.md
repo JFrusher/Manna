@@ -1,22 +1,38 @@
-# Manna
-
-**Offline, deniable distribution of Scripture and study notes, hidden inside ordinary photos and voice memos.**
-
-Manna compresses biblical text with a domain-specific codec, encrypts it, protects it with Reed–Solomon error correction, and embeds it in everyday media files. The recipient opens a single `.html` file in any browser. It looks like a plain note-taking app until a key is entered. Nothing is installed, nothing goes over the network, and decrypted text exists only in memory.
-
 <p align="center">
-  <img src="docs/screenshots/1-decoy.png" width="32%" alt="Decoy scratchpad view">
-  <img src="docs/screenshots/5-library.png" width="32%" alt="Library with a reassembled series">
-  <img src="docs/screenshots/6-reader.png" width="32%" alt="Reader with a cross-reference popover">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
+    <img src="docs/assets/banner-light.svg" width="100%" alt="Manna: Scripture, hidden in plain sight. Offline, encrypted, deniable, one HTML file.">
+  </picture>
 </p>
 
-> The engineering specification is in [`SPEC.md`](SPEC.md), written under the working title *Biblite*; the product is Manna. This repository implements all three of its milestones.
+<p align="center">
+  <a href="https://github.com/JFrusher/Manna/actions/workflows/ci.yml"><img src="https://github.com/JFrusher/Manna/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+  <img src="https://img.shields.io/badge/app-one%20159%20KB%20HTML%20file-b07a1e?style=flat-square" alt="One 159 KB HTML file">
+  <img src="https://img.shields.io/badge/network%20requests-0-b07a1e?style=flat-square" alt="Zero network requests">
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-7d6b55?style=flat-square" alt="License: MIT OR Apache-2.0"></a>
+</p>
+
+Manna hides Scripture and study notes inside ordinary photos and voice memos, and reads them back in a single HTML file that looks like a notes app.
+
+It is built for believers in places where a Bible is banned, confiscated or watched for. In those places a Bible app on a phone, or a PDF in a chat, can be evidence. A holiday photo is not. Manna puts the text inside the photo, encrypted, where nobody looking through the phone will see it.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/phones-dark.png">
+    <img src="docs/assets/phones-light.png" width="100%" alt="Three phone screens: a plain notes app, the Manna library showing Psalm 23 ready, and the reader showing Psalm 23.">
+  </picture>
+</p>
 
 ---
 
 ## Contents
 
+- [What it does](#what-it-does)
+- [See it work](#see-it-work)
 - [How it works](#how-it-works)
+- [The same photo, before and after](#the-same-photo-before-and-after)
+- [Three ways to hide](#three-ways-to-hide)
+- [Who it is for](#who-it-is-for)
 - [Measured results](#measured-results)
 - [Quick start](#quick-start)
 - [Using the web app](#using-the-web-app)
@@ -26,30 +42,94 @@ Manna compresses biblical text with a domain-specific codec, encrypts it, protec
 - [Security model](#security-model)
 - [Known limitations](#known-limitations)
 - [Continuous integration](#continuous-integration)
+- [Regenerating the graphics](#regenerating-the-graphics)
 - [Repository layout](#repository-layout)
 - [License](#license)
 
 ---
 
+## What it does
+
+| | |
+| --- | --- |
+| **Hides text in everyday files** | PNG and JPEG photos, and WAV, MP3 or M4A voice memos. The file still opens and looks or sounds the same. |
+| **Looks like something else** | `manna.html` opens as *Scratchpad*, a working Markdown notepad. The library appears only after a key is typed into **Settings → Sync key**. |
+| **Encrypts everything** | Argon2id turns the passphrase into a key; ChaCha20-Poly1305 encrypts and authenticates. Without the key, the hidden bits read as noise. |
+| **Survives the trip** | JPEG carriers survive re-compression at quality 75. Voice memos survive MP3 128k and AAC 96k. Reed–Solomon codes repair damaged bytes. |
+| **Splits long texts** | A study can be spread over several photos, with an optional parity file that rebuilds any one that goes missing. |
+| **Fits on anything** | The whole app is one 159 KB HTML file. Copy it to a phone, USB stick or SD card. It needs no install, account or connection, and its Content Security Policy blocks every network request. |
+| **Keeps text in memory only** | Decrypted text is never written to storage. **Purge**, or pressing **Esc** twice, clears it and returns to the notepad. |
+
+## See it work
+
+<table>
+<tr>
+<td width="380"><img src="docs/assets/demo.gif" width="360" alt="Screen recording on a phone: the notes app, typing the sync key, two photos opening as Psalm 23, searching for 'shepherd', then purging back to the notes app."></td>
+<td>
+
+Recorded from the real app on an iPhone-sized screen:
+
+1. The page opens as a shopping-list notepad.
+2. The sync key goes into **Settings**.
+3. Two NASA photos are opened. Each holds half of Psalm 23, and the library joins them.
+4. The reader opens the psalm, and a search for *shepherd* highlights it.
+5. Pressing **Esc** twice wipes the session and the notepad is back.
+
+The two photos were made a moment earlier in the app's **Relay** tab, from the same NASA pictures the tests use.
+
+</td>
+</tr>
+</table>
+
 ## How it works
 
-```text
- Markdown text
-      │  domain tokenizer: 66 books, citation macros, theological phrases, 4,096 BPE merges
-      ▼
- Canonical Huffman bitstream ............ ~84% smaller than UTF-8
-      │  Argon2id(passphrase, salt) → ChaCha20-Poly1305, encrypted chunk header
-      ▼
- Authenticated frame + RS(255,223) or RS(255,191) parity
-      │  keyed traversal: HMAC-SHA256(Argon2id key, mode ‖ dimensions) → ChaCha20 PRNG
-      ▼
- PNG (Sobel-adaptive LSB)  ·  JPEG (QIM on DCT)  ·  voice memo (spread spectrum)
-      │  Bluetooth, AirDrop, USB, messaging apps
-      ▼
- dist/manna.html → Web Workers extract, authenticate and reassemble → in-memory reader
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/how-it-works-dark.svg">
+    <img src="docs/assets/how-it-works-light.svg" width="100%" alt="Diagram. Sender: write (733 bytes), compress (359 bytes), encrypt (479 bytes), hide in 638 pixels. The photo travels by AirDrop, Bluetooth, USB or messaging app. Recipient: unlock, find, verify, read.">
+  </picture>
+</p>
 
-Every layer is written in Rust (`manna-core`) and compiled to a 237 KB WebAssembly module (90 KB gzipped). The module is inlined into the web app, so the native tests and the browser run the same code, including PNG decoding.
+The sender writes or pastes Markdown in the **Relay** tab and picks one or more cover files. Manna compresses the text with a codec trained on biblical vocabulary, encrypts it, adds error-correcting bytes, and writes the result into positions picked by a stream keyed from the passphrase. Every output file is decoded again before it is offered for download.
+
+The recipient opens `manna.html`, enters the same passphrase, and opens the files. The same key gives the same positions, so the app knows where to look. A wrong key gives different positions, so the app finds nothing in the file and shows nothing.
+
+Every layer is Rust (`manna-core`), compiled to a 237 KB WebAssembly module (90 KB gzipped) and inlined into the page. The native tests and the browser run the same code.
+
+## The same photo, before and after
+
+<p align="center">
+  <img src="docs/assets/inside-the-photo.gif" width="800" alt="Animation. The sunrise photo; the pixels the engine may use glow gold along the grass; the 638 modified pixels appear; the view zooms 141 times into one pixel, whose red, green and blue bytes change only in their two lowest bits; the collected bits are ciphertext that decrypts to 'The LORD is my shepherd; I shall not want.'">
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hidden-dark.png">
+    <img src="docs/assets/hidden-light.png" width="100%" alt="A sunrise photo shown three times: the original, the copy holding Psalm 23, which looks identical, and a map of the 638 changed pixels, all on edges in the grass and waterline. Below, a zoomed block of pixels before and after, with RGB values.">
+  </picture>
+</p>
+
+Both images were produced by the PNG engine itself (`crates/manna-core/examples/readme_assets.rs`). Each pixel it writes takes 6 bits, the two lowest of red, green and blue. Psalm 23 needs 3,864 bits (a 32-bit length, then the 479-byte frame), so it uses 644 pixels. Six of them already held the right bits, which leaves 638 changed out of the photo's 2.7 million. No colour value moved by more than 3. The engine writes only where the picture already has strong edges, here the grass and the waterline. The sky is never touched, because changes in flat areas are the easiest to spot.
+
+## Three ways to hide
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/engines-dark.svg">
+    <img src="docs/assets/engines-light.svg" width="100%" alt="Three panels: PNG photos use the two lowest bits on edge pixels; JPEG photos snap mid-frequency DCT coefficients to a grid; voice memos add a keyed noise pattern in the 3.5 to 7.5 kHz band.">
+  </picture>
+</p>
+
+The engine follows the cover file. Lossless PNGs carry the most text. JPEGs carry less, but survive being re-compressed by a messaging app. Voice memos survive MP3 and AAC encoding. The [carrier engines](#carrier-engines) section has the parameters and capacities.
+
+## Who it is for
+
+- A pastor or teacher sending study notes to a house group, a few photos at a time, over whatever channel is safest that week.
+- A traveller crossing a border with a phone that may be searched, carrying a gallery of ordinary pictures.
+- A family sending psalms to a relative in a country where a parcel with a Bible would be opened.
+- A believer keeping their own reading on a shared or inspected phone, behind a notepad nobody would look at twice.
+
+Manna helps when files can travel but their contents are inspected. It cannot protect a passphrase that is given up under pressure, and it has not been independently audited. Read the [security model](#security-model) and [known limitations](#known-limitations) before relying on it.
 
 ## Measured results
 
@@ -57,7 +137,7 @@ Numbers come from the test suites in this repository (`cargo test --release`, `n
 
 | Criterion | Spec target | Measured |
 | --- | --- | --- |
-| Bundle size | < 350 KB, zero external requests | **157 KB**, CSP `connect-src 'none'`, 0 requests in the e2e run |
+| Bundle size | < 350 KB, zero external requests | **159 KB**, CSP `connect-src 'none'`, 0 requests in the e2e run |
 | Compression, 10 KB commentary | < 2.4 KB (> 75%) | **1,675 B (83.9%)** |
 | PNG round trip | 100% bit-exact, PSNR > 52 dB | **bit-exact, 74.1 dB** (real 2016×1344 photo, 2 KB payload) |
 | WAV round trip | 100% bit-exact, PSNR > 52 dB | **bit-exact, 58.0 dB** (real speech, 30 s) |
@@ -189,6 +269,33 @@ These are deliberate scope limits or current gaps, listed so you can judge the t
 
 `.github/workflows/ci.yml` runs on every push and pull request. It runs all Rust suites, builds the bundle (enforcing the 350 KB budget and the no-external-URL check), and runs the Playwright e2e test. It installs ffmpeg so the MP3 and AAC survival tests run.
 
+## Regenerating the graphics
+
+Every image in this README is produced from the real code by scripts in `docs/assets/src/`:
+
+```bash
+cargo run --release -p manna-core --example readme_assets -- /tmp/raw
+```
+
+```bash
+python3 docs/assets/src/figure_hidden.py /tmp/raw docs/assets
+```
+
+```bash
+cp /tmp/raw/stats.json docs/assets/src/stats.json
+node docs/assets/src/svg.mjs docs/assets/src/stats.json docs/assets
+```
+
+```bash
+python3 docs/assets/src/zoom_gif.py /tmp/raw docs/assets
+```
+
+```bash
+node web/build.mjs && node docs/assets/src/demo.mjs
+```
+
+The first command embeds `docs/assets/psalm23.md` into the NASA sunrise photo and writes the numbers the diagrams use (`stats.json`, which `figure_hidden.py` and `svg.mjs` read). The figure and GIF scripts need Pillow, ffmpeg and the Liberation and DejaVu fonts at their Debian paths under `/usr/share/fonts/truetype/` (`apt install fonts-liberation fonts-dejavu-core`). The last command drives the built app in Chromium to record the phone screens and the demo GIF.
+
 ## Repository layout
 
 ```text
@@ -211,7 +318,7 @@ web/
   template.html            app source (decoy, library, reader, relay, workers)
   build.mjs                zero-dependency bundler → dist/manna.html
   e2e.mjs                  Playwright acceptance test (Milestone 3, parity, EXIF, phone viewport)
-docs/screenshots/          images used in this README
+docs/assets/               README graphics; src/ holds the scripts that generate them
 SPEC.md                    product and engineering specification
 ```
 
