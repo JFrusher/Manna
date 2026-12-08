@@ -46,7 +46,7 @@ pub fn compress(dict: &StaticDict, input: &[u8]) -> Result<Vec<u8>, CodecError> 
             }
             Token::Citation { sym_id, .. } => {
                 // Reconstruct byte length of citation cleanly from input slice via a quick check:
-                let (_, cit_len) = crate::tokenizer::try_match_citation(&input[cur_byte..])
+                let (_, cit_len) = crate::tokenizer::try_match_citation(&dict.citations, &input[cur_byte..])
                     .ok_or(CodecError::InvalidInput)?;
                 cur_byte += cit_len;
                 match *sym_id {
@@ -311,7 +311,7 @@ pub fn decompress(
                 }
             }
         } else if (SYM_CIT_FULL..=SYM_CIT_ABBR_CH).contains(&sym) {
-            decode_citation_into(sym, &mut reader, &mut out)?;
+            decode_citation_into(&dict.citations, sym, &mut reader, &mut out)?;
         } else {
             dict.expand_symbol_into(sym, &mut out)?;
         }
@@ -360,7 +360,7 @@ pub fn decompress_into_slice(
                 }
             }
         } else if (SYM_CIT_FULL..=SYM_CIT_ABBR_CH).contains(&sym) {
-            decode_citation_slice(sym, &mut reader, out, &mut pos)?;
+            decode_citation_slice(&dict.citations, sym, &mut reader, out, &mut pos)?;
         } else {
             dict.expand_symbol_slice(sym, out, &mut pos)?;
         }

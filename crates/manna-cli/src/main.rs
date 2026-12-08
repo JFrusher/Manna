@@ -19,7 +19,7 @@ fn print_usage() {
         "manna-cli — Manna Milestone 1 Codec CLI\n\
          \n\
          USAGE:\n\
-           manna-cli train-dict [--corpus <path>] [--out <dict_v1.bin>]\n\
+           manna-cli train-dict [--corpus <path>] [--out <dict_v1.bin>] [--sealed]\n\
            manna-cli pack --in <input.txt> --out <portion.mn> --pass <passphrase> [--dict <dict_v1.bin>] [--series <u32>] [--chunk <u16>] [--total <u16>] [--overhead <14..30>] [--fast-kdf]\n\
            manna-cli unpack --in <portion.mn> --out <output.txt> --pass <passphrase> [--dict <dict_v1.bin>] [--overhead <14..30>] [--fast-kdf]\n\
            manna-cli bench [--overhead <14..30>] [--fast-kdf]\n"
@@ -80,7 +80,10 @@ fn cmd_train_dict(args: &[String]) {
 
     let t0 = Instant::now();
     let dict = StaticDict::train(corpus_str, DEFAULT_BPE_COUNT).expect("training failed");
-    let bin = dict.to_bytes().expect("serialization failed");
+    let mut bin = dict.to_bytes().expect("serialization failed");
+    if has_flag(args, "--sealed") {
+        bin = manna_core::dict::seal(&bin);
+    }
     let elapsed = t0.elapsed();
 
     fs::write(&out_path, &bin).unwrap_or_else(|e| {

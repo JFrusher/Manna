@@ -1,4 +1,4 @@
-// End-to-end acceptance test for dist/manna.html (Milestone 3) using the preinstalled Playwright.
+// End-to-end acceptance test for dist/scratchpad.html (Milestone 3) using the preinstalled Playwright.
 // Usage: node web/build.mjs && node web/e2e.mjs [screenshot-dir]
 import { createRequire } from "node:module";
 import { copyFileSync, mkdtempSync, writeFileSync, readFileSync, statSync } from "node:fs";
@@ -12,7 +12,7 @@ import { execFileSync } from "node:child_process";
 const { chromium, devices } = createRequire(import.meta.url)("playwright");
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const bundle = join(root, "dist/manna.html");
+const bundle = join(root, "dist/scratchpad.html");
 const shots = process.argv[2];
 const work = mkdtempSync(join(tmpdir(), "manna-e2e-"));
 const PASS = "grace and peace to you";

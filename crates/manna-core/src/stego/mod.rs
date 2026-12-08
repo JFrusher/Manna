@@ -20,7 +20,7 @@ pub mod lsb;
 pub mod qim;
 
 /// Fixed domain-separation salt for the per-session stego traversal key.
-const STEGO_KEY_SALT: &[u8; 16] = b"manna-stego-v1\0\0";
+const STEGO_KEY_SALT: &[u8; 16] = b"pad-key-v2\0\0\0\0\0\0";
 
 /// Bits used by the whitened length prefix.
 pub(crate) const LEN_BITS: usize = 32;

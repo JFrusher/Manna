@@ -140,68 +140,67 @@ Plan the garden beds **before** March.</textarea>
 
 <script id="core-src">
 "use strict";
-/* Thin wrapper over the manna-core WASM ABI (crates/manna-core/src/wasm_api.rs). */
-class MannaCore {
+/* Thin wrapper over the WASM ABI. */
+class PadCore {
   static async create(module) {
     const inst = await WebAssembly.instantiate(module, {});
-    return new MannaCore(inst.exports);
+    return new PadCore(inst.exports);
   }
-  constructor(e) { this.e = e; this.lenPtr = e.manna_alloc(4); }
+  constructor(e) { this.e = e; this.lenPtr = e.pad_alloc(4); }
   mem() { return new Uint8Array(this.e.memory.buffer); }
   put(bytes) {
     const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const cap = Math.max(1, u8.length), p = this.e.manna_alloc(cap);
+    const cap = Math.max(1, u8.length), p = this.e.pad_alloc(cap);
     this.mem().set(u8, p);
     return { p, n: u8.length, cap };
   }
-  drop(...bufs) { for (const b of bufs) { this.mem().fill(0, b.p, b.p + b.cap); this.e.manna_free(b.p, b.cap); } }
+  drop(...bufs) { for (const b of bufs) { this.mem().fill(0, b.p, b.p + b.cap); this.e.pad_free(b.p, b.cap); } }
   take(p) {
     if (!p) return null;
     const n = new DataView(this.e.memory.buffer).getUint32(this.lenPtr, true);
     const out = this.mem().slice(p, p + n);
     this.mem().fill(0, p, p + n);
-    this.e.manna_free(p, n);
+    this.e.pad_free(p, n);
     return out;
   }
-  trainDict() { return this.take(this.e.manna_dict_train_default(this.lenPtr)); }
-  loadDict(bytes) { const b = this.put(bytes); const h = this.e.manna_dict_load(b.p, b.n); this.drop(b); if (!h) throw new Error("dictionary rejected"); this.dict = h; }
-  stegoKey(pass) { const b = this.put(pass); const k = this.take(this.e.manna_stego_key(b.p, b.n, 0, this.lenPtr)); this.drop(b); return k; }
-  compress(text) { const t = this.put(text); const out = this.take(this.e.manna_compress(this.dict, t.p, t.n, this.lenPtr)); this.drop(t); if (!out) throw new Error("compression failed"); return out; }
-  decompress(bytes) { const b = this.put(bytes); const out = this.take(this.e.manna_decompress(this.dict, b.p, b.n, this.lenPtr)); this.drop(b); if (!out) throw new Error("decompression failed"); return out; }
+  loadDict() { const h = this.e.pad_dict_default(); if (!h) throw new Error("dictionary rejected"); this.dict = h; }
+  scanKey(pass) { const b = this.put(pass); const k = this.take(this.e.pad_key(b.p, b.n, 0, this.lenPtr)); this.drop(b); return k; }
+  compress(text) { const t = this.put(text); const out = this.take(this.e.pad_compress(this.dict, t.p, t.n, this.lenPtr)); this.drop(t); if (!out) throw new Error("compression failed"); return out; }
+  decompress(bytes) { const b = this.put(bytes); const out = this.take(this.e.pad_decompress(this.dict, b.p, b.n, this.lenPtr)); this.drop(b); if (!out) throw new Error("decompression failed"); return out; }
   pack(text, pass, series, idx, total, nsym, flags) {
     const salt = crypto.getRandomValues(new Uint8Array(16)), nonce = crypto.getRandomValues(new Uint8Array(12));
     const t = this.put(text), pw = this.put(pass), s = this.put(salt), no = this.put(nonce);
-    const out = this.take(this.e.manna_pack_frame(this.dict, t.p, t.n, pw.p, pw.n, s.p, no.p, series, idx, total, flags, nsym, 0, this.lenPtr));
+    const out = this.take(this.e.pad_pack_frame(this.dict, t.p, t.n, pw.p, pw.n, s.p, no.p, series, idx, total, flags, nsym, 0, this.lenPtr));
     this.drop(t, pw, s, no);
     if (!out) throw new Error("packing failed");
     return out;
   }
   unpack(frame, pass, nsym) {
     const f = this.put(frame), pw = this.put(pass), h = this.put(new Uint8Array(12));
-    const text = this.take(this.e.manna_unpack_frame(this.dict, f.p, f.n, pw.p, pw.n, nsym, 0, h.p, this.lenPtr));
+    const text = this.take(this.e.pad_unpack_frame(this.dict, f.p, f.n, pw.p, pw.n, nsym, 0, h.p, this.lenPtr));
     const hv = new DataView(this.e.memory.buffer, h.p, 12);
     const header = { series: hv.getUint32(0), idx: hv.getUint16(4), total: hv.getUint16(6) };
     this.drop(f, pw, h);
     return text && { header, text };
   }
-  imageCapacity(mode, img) { const b = this.put(img.data); const c = this.e.manna_image_capacity(mode, b.p, b.n, img.width, img.height); this.drop(b); return c; }
+  imageCapacity(mode, img) { const b = this.put(img.data); const c = this.e.pad_image_capacity(mode, b.p, b.n, img.width, img.height); this.drop(b); return c; }
   imageEmbed(mode, key, img, payload) {
     const k = this.put(key), b = this.put(img.data), pl = this.put(payload);
-    const status = this.e.manna_image_embed(mode, k.p, b.p, b.n, img.width, img.height, pl.p, pl.n);
+    const status = this.e.pad_image_embed(mode, k.p, b.p, b.n, img.width, img.height, pl.p, pl.n);
     if (status === 0) img.data.set(this.mem().subarray(b.p, b.p + b.n));
     this.drop(k, b, pl);
     return status;
   }
   imageExtract(mode, key, img) {
     const k = this.put(key), b = this.put(img.data);
-    const out = this.take(this.e.manna_image_extract(mode, k.p, b.p, b.n, img.width, img.height, this.lenPtr));
+    const out = this.take(this.e.pad_image_extract(mode, k.p, b.p, b.n, img.width, img.height, this.lenPtr));
     this.drop(k, b);
     return out;
   }
   /* PNG in WASM: canvas readback can carry anti-fingerprinting noise that breaks LSB data. */
   pngDecode(file) {
     const f = this.put(file), wh = this.put(new Uint8Array(8));
-    const px = this.take(this.e.manna_png_decode(f.p, f.n, wh.p, wh.p + 4, this.lenPtr));
+    const px = this.take(this.e.pad_png_decode(f.p, f.n, wh.p, wh.p + 4, this.lenPtr));
     const dv = new DataView(this.e.memory.buffer, wh.p, 8);
     const img = px && { width: dv.getUint32(0, true), height: dv.getUint32(4, true), data: new Uint8ClampedArray(px.buffer) };
     this.drop(f, wh);
@@ -209,22 +208,22 @@ class MannaCore {
   }
   pngEncode(img) {
     const b = this.put(img.data);
-    const out = this.take(this.e.manna_png_encode(b.p, b.n, img.width, img.height, this.lenPtr));
+    const out = this.take(this.e.pad_png_encode(b.p, b.n, img.width, img.height, this.lenPtr));
     this.drop(b);
     if (!out) throw new Error("PNG encoding failed");
     return out;
   }
-  audioCapacity(wav) { const b = this.put(wav.pcm); const c = this.e.manna_audio_capacity(b.p, wav.pcm.length, wav.channels, wav.rate); this.drop(b); return c; }
+  audioCapacity(wav) { const b = this.put(wav.pcm); const c = this.e.pad_audio_capacity(b.p, wav.pcm.length, wav.channels, wav.rate); this.drop(b); return c; }
   audioEmbed(key, wav, payload) {
     const k = this.put(key), b = this.put(wav.pcm), pl = this.put(payload);
-    const status = this.e.manna_audio_embed(k.p, b.p, wav.pcm.length, wav.channels, wav.rate, pl.p, pl.n);
+    const status = this.e.pad_audio_embed(k.p, b.p, wav.pcm.length, wav.channels, wav.rate, pl.p, pl.n);
     if (status === 0) new Uint8Array(wav.pcm.buffer, wav.pcm.byteOffset, wav.pcm.byteLength).set(this.mem().subarray(b.p, b.p + b.n));
     this.drop(k, b, pl);
     return status;
   }
   audioExtract(key, wav) {
     const k = this.put(key), b = this.put(wav.pcm);
-    const out = this.take(this.e.manna_audio_extract(k.p, b.p, wav.pcm.length, wav.channels, wav.rate, this.lenPtr));
+    const out = this.take(this.e.pad_audio_extract(k.p, b.p, wav.pcm.length, wav.channels, wav.rate, this.lenPtr));
     this.drop(k, b);
     return out;
   }
@@ -240,14 +239,14 @@ function extractFrame(core, key, pass, carrier) {
 </script>
 
 <script id="worker-src" type="text/plain">
-/* Scan worker: derives the stego key once, then extracts + authenticates carriers. */
+/* Scan worker: derives the scan key once, then extracts + authenticates carriers. */
 let core, key, pass;
 onmessage = async ({ data }) => {
   if (data.type === "init") {
-    core = await MannaCore.create(data.module);
-    core.loadDict(data.dict);
+    core = await PadCore.create(data.module);
+    core.loadDict();
     pass = data.pass;
-    key = core.stegoKey(pass);
+    key = core.scanKey(pass);
     postMessage({ type: "ready" });
   } else if (data.type === "scan") {
     let found = null;
@@ -259,7 +258,7 @@ onmessage = async ({ data }) => {
 
 <script>
 "use strict";
-const WASM_B64 = "__MANNA_WASM_B64__";
+const WASM_B64 = "__WASM_B64__";
 const $ = (id) => document.getElementById(id);
 const enc = new TextEncoder(), dec = new TextDecoder();
 
@@ -310,10 +309,9 @@ async function unlock(pass) {
   const gz = Uint8Array.from(atob(WASM_B64), (c) => c.charCodeAt(0));
   const bin = await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
   const module = await WebAssembly.compile(bin);
-  const core = await MannaCore.create(module);
-  const dict = core.trainDict();
-  core.loadDict(dict);
-  S = { pass, core, key: core.stegoKey(pass), module, dict, workers: [], queue: [], series: new Map(), seen: new Set(), docs: [] };
+  const core = await PadCore.create(module);
+  core.loadDict();
+  S = { pass, core, key: core.scanKey(pass), module, workers: [], queue: [], series: new Map(), seen: new Set(), docs: [] };
   $("decoy").classList.add("hidden");
   $("app").classList.remove("hidden");
   showTab("library");
@@ -322,7 +320,7 @@ async function unlock(pass) {
 function purge() {
   if (!S) return;
   for (const w of S.workers) w.terminate();
-  S.pass.fill(0); S.key.fill(0); S.dict.fill(0);
+  S.pass.fill(0); S.key.fill(0);
   for (const s of S.series.values()) { for (const c of s.chunks.values()) c.fill(0); s.parity?.fill(0); }
   S = null;
   current = null;
@@ -433,7 +431,7 @@ async function startWorkers(sess) {
     const w = new Worker(url);
     sess.workers.push(w);
     w.onmessage = ({ data }) => (data.type === "ready" ? (sess.idle.push(w), res()) : onResult(w, data));
-    w.postMessage({ type: "init", module: sess.module, dict: sess.dict, pass: sess.pass });
+    w.postMessage({ type: "init", module: sess.module, pass: sess.pass });
   })));
   URL.revokeObjectURL(url);
 }

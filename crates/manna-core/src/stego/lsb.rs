@@ -16,7 +16,7 @@ pub const BITS_PER_PIXEL: usize = 6;
 /// Statistical density ceiling, in payload bits per image pixel (`SPEC.md` Section 2).
 pub const MAX_BITS_PER_IMAGE_PIXEL: f64 = 0.15;
 
-const TAG: &[u8] = b"manna-lsb-v1";
+const TAG: &[u8] = b"pad-1-v2";
 
 fn validate(rgba: &[u8], width: u32, height: u32) -> Result<(), StegoError> {
     if width < 3 || height < 3 || rgba.len() as u64 != width as u64 * height as u64 * 4 {

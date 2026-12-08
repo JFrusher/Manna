@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://github.com/JFrusher/Manna/actions/workflows/ci.yml"><img src="https://github.com/JFrusher/Manna/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
-  <img src="https://img.shields.io/badge/app-one%20159%20KB%20HTML%20file-b07a1e?style=flat-square" alt="One 159 KB HTML file">
+  <img src="https://img.shields.io/badge/app-one%20157%20KB%20HTML%20file-b07a1e?style=flat-square" alt="One 157 KB HTML file">
   <img src="https://img.shields.io/badge/network%20requests-0-b07a1e?style=flat-square" alt="Zero network requests">
   <a href="Cargo.toml"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-7d6b55?style=flat-square" alt="License: MIT OR Apache-2.0"></a>
 </p>
@@ -53,11 +53,11 @@ It is built for believers in places where a Bible is banned, confiscated or watc
 | | |
 | --- | --- |
 | **Hides text in everyday files** | PNG and JPEG photos, and WAV, MP3 or M4A voice memos. The file still opens and looks or sounds the same. |
-| **Looks like something else** | `manna.html` opens as *Scratchpad*, a working Markdown notepad. The library appears only after a key is typed into **Settings → Sync key**. |
+| **Looks like something else** | The app opens as *Scratchpad*, a working Markdown notepad. The library appears only after a key is typed into **Settings → Sync key**. |
 | **Encrypts everything** | Argon2id turns the passphrase into a key; ChaCha20-Poly1305 encrypts and authenticates. Without the key, the hidden bits read as noise. |
 | **Survives the trip** | JPEG carriers survive re-compression at quality 75. Voice memos survive MP3 128k and AAC 96k. Reed–Solomon codes repair damaged bytes. |
 | **Splits long texts** | A study can be spread over several photos, with an optional parity file that rebuilds any one that goes missing. |
-| **Fits on anything** | The whole app is one 159 KB HTML file. Copy it to a phone, USB stick or SD card. It needs no install, account or connection, and its Content Security Policy blocks every network request. |
+| **Fits on anything** | The whole app is one 157 KB HTML file. Copy it to a phone, USB stick or SD card. It needs no install, account or connection, and its Content Security Policy blocks every network request. |
 | **Keeps text in memory only** | Decrypted text is never written to storage. **Purge**, or pressing **Esc** twice, clears it and returns to the notepad. |
 
 ## See it work
@@ -92,7 +92,7 @@ The two photos were made a moment earlier in the app's **Relay** tab, from the s
 
 The sender writes or pastes Markdown in the **Relay** tab and picks one or more cover files. Manna compresses the text with a codec trained on biblical vocabulary, encrypts it, adds error-correcting bytes, and writes the result into positions picked by a stream keyed from the passphrase. Every output file is decoded again before it is offered for download.
 
-The recipient opens `manna.html`, enters the same passphrase, and opens the files. The same key gives the same positions, so the app knows where to look. A wrong key gives different positions, so the app finds nothing in the file and shows nothing.
+The recipient opens the app, enters the same passphrase, and opens the files. The same key gives the same positions, so the app knows where to look. A wrong key gives different positions, so the app finds nothing in the file and shows nothing.
 
 Every layer is Rust (`manna-core`), compiled to a 237 KB WebAssembly module (90 KB gzipped) and inlined into the page. The native tests and the browser run the same code.
 
@@ -137,7 +137,7 @@ Numbers come from the test suites in this repository (`cargo test --release`, `n
 
 | Criterion | Spec target | Measured |
 | --- | --- | --- |
-| Bundle size | < 350 KB, zero external requests | **159 KB**, CSP `connect-src 'none'`, 0 requests in the e2e run |
+| Bundle size | < 350 KB, zero external requests | **157 KB**, CSP `connect-src 'none'`, 0 requests in the e2e run |
 | Compression, 10 KB commentary | < 2.4 KB (> 75%) | **1,675 B (83.9%)** |
 | PNG round trip | 100% bit-exact, PSNR > 52 dB | **bit-exact, 74.1 dB** (real 2016×1344 photo, 2 KB payload) |
 | WAV round trip | 100% bit-exact, PSNR > 52 dB | **bit-exact, 58.0 dB** (real speech, 30 s) |
@@ -164,11 +164,13 @@ Compression across payload sizes (`manna-cli bench`):
 rustup target add wasm32-unknown-unknown
 ```
 
-Build the single-file web app (writes `dist/manna.html`):
+Build the single-file web app (writes `dist/scratchpad.html`):
 
 ```bash
 node web/build.mjs
 ```
+
+To give the file another name, pass it: `node web/build.mjs notes.html`. The build fails if the file name, the page, or the WASM inside it (decoded from base64 and gzip, as a forensic tool would) contains a word such as *manna*, *bible*, *psalm* or *jesus*.
 
 Run the Rust test suites (codec, crypto, FEC, steganography):
 
@@ -182,7 +184,7 @@ Run the browser acceptance test against the built bundle:
 node web/e2e.mjs
 ```
 
-`dist/manna.html` is self-contained. Copy it to a phone, a USB stick or a microSD card and open it from there.
+`dist/scratchpad.html` is self-contained. Copy it to a phone, a USB stick or a microSD card and open it from there.
 
 ## Using the web app
 
@@ -214,6 +216,12 @@ cargo run --release -p manna-cli -- bench
 
 ```bash
 cargo run --release -p manna-cli -- train-dict --out dict_v1.bin
+```
+
+The app ships a pre-trained dictionary, compressed and encrypted, in `crates/manna-core/src/default_dict.bin`. After changing the training text or the tokenizer, regenerate it (a test fails until you do):
+
+```bash
+cargo run --release -p manna-cli -- train-dict --sealed --out crates/manna-core/src/default_dict.bin
 ```
 
 `pack` and `unpack` also accept `--dict`, `--series`, `--chunk`, `--total`, `--overhead <14..30>` (Reed–Solomon overhead in percent) and `--fast-kdf` (a test-only Argon2 profile).
@@ -248,6 +256,7 @@ Each frame follows `SPEC.md` §4.2. No byte of a frame is a plaintext magic numb
 - **Indistinguishability.** Embedded bits are ciphertext, and positions and length are whitened by the keyed stream. Embedding density stays below the spec's statistical ceilings.
 - **No network.** The Content Security Policy forbids every outbound connection (`connect-src 'none'`, `default-src 'none'`). The only scripts are inline scripts and the WASM module embedded in the page.
 - **Volatile state.** Keys and decoded text live in JavaScript and WASM memory only. The app never writes to localStorage, IndexedDB or any cache.
+- **Nothing in the app names it.** The app file holds no Bible text, no project name and no path from the build machine. The compression dictionary, trained on Scripture, ships compressed and encrypted under a key that is also in the file. That defeats keyword scans and string searches, not someone who reverse-engineers the app. The build enforces this with a scan.
 - **Passphrase strength is the security.** The stego traversal salt is fixed (a per-file salt would need a detectable marker). An attacker can therefore test each passphrase guess against every seized file for the cost of one Argon2 run. Use a long passphrase.
 - **Self-audit.** [`docs/security-self-audit.md`](docs/security-self-audit.md) records what was checked and fixed. It is not an independent review.
 - **Steganalysis.** [`docs/steganalysis.md`](docs/steganalysis.md) runs Sample Pair Analysis against PNG carriers. A typical message does not register. A carrier filled to the 0.15 bpp ceiling is visible to an attacker who targets the edge pixels, so long texts should be split across more covers.
@@ -302,6 +311,7 @@ The first command embeds `docs/assets/psalm23.md` into the NASA sunrise photo an
 crates/
   manna-core/              Rust library (rlib + cdylib for wasm32)
     src/tokenizer.rs dict.rs corpus.rs     domain tokenizer + static dictionary trainer
+    src/default_dict.bin                   the shipped dictionary, sealed (see train-dict --sealed)
     src/huffman.rs bitstream.rs codec.rs   Canonical Huffman entropy coder
     src/crypto.rs frame.rs                 Argon2id, ChaCha20-Poly1305, wire frame
     src/gf256.rs rs.rs                     Reed–Solomon over GF(2^8), interleaved
@@ -316,7 +326,7 @@ crates/
   manna-cli/               native pack / unpack / bench / train-dict tool
 web/
   template.html            app source (decoy, library, reader, relay, workers)
-  build.mjs                zero-dependency bundler → dist/manna.html
+  build.mjs                zero-dependency bundler + giveaway scan → dist/scratchpad.html
   e2e.mjs                  Playwright acceptance test (Milestone 3, parity, EXIF, phone viewport)
 docs/assets/               README graphics; src/ holds the scripts that generate them
 SPEC.md                    product and engineering specification
