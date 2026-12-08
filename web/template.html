@@ -89,7 +89,7 @@ Plan the garden beds **before** March.</textarea>
     <select id="theme0"><option value="">Light</option><option value="sepia">Sepia</option><option value="dark">Dark</option></select>
     <label for="syncKey">Sync key</label>
     <input id="syncKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
-    <div class="row"><button value="cancel" formnovalidate>Close</button><button class="primary" value="sync" id="syncBtn">Connect</button></div>
+    <div class="row"><button type="button" id="genBtn">New key</button><button value="cancel" formnovalidate>Close</button><button class="primary" value="sync" id="syncBtn">Connect</button></div>
     <p class="small muted" id="syncNote"></p>
   </form>
 </dialog>
@@ -164,6 +164,8 @@ class PadCore {
     return out;
   }
   loadDict() { const h = this.e.pad_dict_default(); if (!h) throw new Error("dictionary rejected"); this.dict = h; }
+  keyCheck(key) { const b = this.put(key); const r = this.e.pad_key_check(b.p, b.n); this.drop(b); return r; }
+  keyNew() { const r = this.put(crypto.getRandomValues(new Uint8Array(64))); const k = this.take(this.e.pad_key_new(r.p, r.n, this.lenPtr)); this.drop(r); if (!k) throw new Error("key generation failed"); return k; }
   scanKey(pass) { const b = this.put(pass); const k = this.take(this.e.pad_key(b.p, b.n, 0, this.lenPtr)); this.drop(b); return k; }
   compress(text) { const t = this.put(text); const out = this.take(this.e.pad_compress(this.dict, t.p, t.n, this.lenPtr)); this.drop(t); if (!out) throw new Error("compression failed"); return out; }
   decompress(bytes) { const b = this.put(bytes); const out = this.take(this.e.pad_decompress(this.dict, b.p, b.n, this.lenPtr)); this.drop(b); if (!out) throw new Error("decompression failed"); return out; }
@@ -287,7 +289,14 @@ function renderPad() {
 }
 $("padText").addEventListener("input", renderPad);
 renderPad();
-$("settingsBtn").onclick = () => { $("syncNote").textContent = ""; $("settings").showModal(); };
+$("settingsBtn").onclick = () => { $("syncNote").textContent = ""; $("syncKey").type = "password"; $("settings").showModal(); };
+$("genBtn").onclick = async () => {
+  const { core } = await loadCore();
+  $("syncKey").value = dec.decode(core.keyNew());
+  $("syncKey").type = "text";
+  $("syncNote").textContent = "Share this key with the other person in person. Anyone who has it can read what you send.";
+};
+const KEY_PROBLEMS = ["", "Sync keys are words from the built-in list. Press New key to make one.", "Sync keys need at least 5 words. Press New key to make one.", "A sync key can't use the same word twice."];
 $("theme0").onchange = (e) => setTheme(e.target.value);
 function setTheme(t) { if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; }
 
@@ -296,20 +305,27 @@ let S = null;
 $("settingsForm").addEventListener("submit", async (ev) => {
   if (ev.submitter?.value !== "sync") return;
   ev.preventDefault();
-  const pw = $("syncKey").value;
-  if (!pw) return;
-  $("syncNote").textContent = "Connecting…";
+  const pw = enc.encode($("syncKey").value.trim().toLowerCase().split(/\s+/).join(" "));
   $("syncBtn").disabled = true;
-  try { await unlock(enc.encode(pw)); } finally { $("syncBtn").disabled = false; }
+  try {
+    const { module, core } = await loadCore();
+    const problem = core.keyCheck(pw);
+    if (problem) { pw.fill(0); $("syncNote").textContent = KEY_PROBLEMS[problem]; return; }
+    unlock(pw, module, core);
+  } finally { $("syncBtn").disabled = false; }
   $("syncKey").value = "";
+  $("syncKey").type = "password";
   $("settings").close();
 });
 
-async function unlock(pass) {
+async function loadCore() {
   const gz = Uint8Array.from(atob(WASM_B64), (c) => c.charCodeAt(0));
   const bin = await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
   const module = await WebAssembly.compile(bin);
-  const core = await PadCore.create(module);
+  return { module, core: await PadCore.create(module) };
+}
+
+function unlock(pass, module, core) {
   core.loadDict();
   S = { pass, core, key: core.scanKey(pass), module, workers: [], queue: [], series: new Map(), seen: new Set(), docs: [] };
   $("decoy").classList.add("hidden");

@@ -13,7 +13,7 @@ const assets = join(root, "docs/assets");
 const app = pathToFileURL(join(root, "dist/scratchpad.html")).href;
 const fixtures = join(root, "crates/manna-core/tests/fixtures");
 const work = mkdtempSync(join(tmpdir(), "manna-demo-"));
-const PASS = "still waters";
+const PASS = "quiet harbor olive valley lantern";
 const PSALM = readFileSync(join(assets, "psalm23.md"), "utf8");
 
 const browser = await chromium.launch();

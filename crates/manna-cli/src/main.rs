@@ -22,7 +22,8 @@ fn print_usage() {
            manna-cli train-dict [--corpus <path>] [--out <dict_v1.bin>] [--sealed]\n\
            manna-cli pack --in <input.txt> --out <portion.mn> --pass <passphrase> [--dict <dict_v1.bin>] [--series <u32>] [--chunk <u16>] [--total <u16>] [--overhead <14..30>] [--fast-kdf]\n\
            manna-cli unpack --in <portion.mn> --out <output.txt> --pass <passphrase> [--dict <dict_v1.bin>] [--overhead <14..30>] [--fast-kdf]\n\
-           manna-cli bench [--overhead <14..30>] [--fast-kdf]\n"
+           manna-cli bench [--overhead <14..30>] [--fast-kdf]\n\
+           manna-cli new-key\n"
     );
 }
 
@@ -119,6 +120,13 @@ fn cmd_pack(args: &[String]) {
         print_usage();
         process::exit(1);
     });
+    if let Err(e) = manna_core::passphrase::check_key(pass.as_bytes()) {
+        eprintln!(
+            "error: --pass must be {}+ distinct lowercase words from the built-in list, single spaces ({e:?}). Run `manna-cli new-key` to make one.",
+            manna_core::passphrase::MIN_WORDS
+        );
+        process::exit(1);
+    }
     let dict_path = parse_flag(args, "--dict");
     let series_id: u32 = parse_flag(args, "--series")
         .and_then(|s| s.parse().ok())
@@ -415,6 +423,11 @@ fn main() {
         "pack" => cmd_pack(&args[1..]),
         "unpack" => cmd_unpack(&args[1..]),
         "bench" => cmd_bench(&args[1..]),
+        "new-key" => {
+            let mut random = [0u8; 64];
+            fill_random(&mut random);
+            println!("{}", manna_core::passphrase::generate_key(&random).expect("64 random bytes always yield a key"));
+        }
         _ => {
             print_usage();
             process::exit(1);

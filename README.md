@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://github.com/JFrusher/Manna/actions/workflows/ci.yml"><img src="https://github.com/JFrusher/Manna/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
-  <img src="https://img.shields.io/badge/app-one%20157%20KB%20HTML%20file-b07a1e?style=flat-square" alt="One 157 KB HTML file">
+  <img src="https://img.shields.io/badge/app-one%20193%20KB%20HTML%20file-b07a1e?style=flat-square" alt="One 193 KB HTML file">
   <img src="https://img.shields.io/badge/network%20requests-0-b07a1e?style=flat-square" alt="Zero network requests">
   <a href="Cargo.toml"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-7d6b55?style=flat-square" alt="License: MIT OR Apache-2.0"></a>
 </p>
@@ -54,10 +54,10 @@ It is built for believers in places where a Bible is banned, confiscated or watc
 | --- | --- |
 | **Hides text in everyday files** | PNG and JPEG photos, and WAV, MP3 or M4A voice memos. The file still opens and looks or sounds the same. |
 | **Looks like something else** | The app opens as *Scratchpad*, a working Markdown notepad. The library appears only after a key is typed into **Settings → Sync key**. |
-| **Encrypts everything** | Argon2id turns the passphrase into a key; ChaCha20-Poly1305 encrypts and authenticates. Without the key, the hidden bits read as noise. |
+| **Encrypts everything** | Argon2id turns the sync key into an encryption key; ChaCha20-Poly1305 encrypts and authenticates. Without the key, the hidden bits read as noise. |
 | **Survives the trip** | JPEG carriers survive re-compression at quality 75. Voice memos survive MP3 128k and AAC 96k. Reed–Solomon codes repair damaged bytes. |
 | **Splits long texts** | A study can be spread over several photos, with an optional parity file that rebuilds any one that goes missing. |
-| **Fits on anything** | The whole app is one 157 KB HTML file. Copy it to a phone, USB stick or SD card. It needs no install, account or connection, and its Content Security Policy blocks every network request. |
+| **Fits on anything** | The whole app is one 193 KB HTML file. Copy it to a phone, USB stick or SD card. It needs no install, account or connection, and its Content Security Policy blocks every network request. |
 | **Keeps text in memory only** | Decrypted text is never written to storage. **Purge**, or pressing **Esc** twice, clears it and returns to the notepad. |
 
 ## See it work
@@ -94,7 +94,7 @@ The sender writes or pastes Markdown in the **Relay** tab and picks one or more 
 
 The recipient opens the app, enters the same passphrase, and opens the files. The same key gives the same positions, so the app knows where to look. A wrong key gives different positions, so the app finds nothing in the file and shows nothing.
 
-Every layer is Rust (`manna-core`), compiled to a 237 KB WebAssembly module (90 KB gzipped) and inlined into the page. The native tests and the browser run the same code.
+Every layer is Rust (`manna-core`), compiled to a 260 KB WebAssembly module (113 KB gzipped) and inlined into the page. The native tests and the browser run the same code.
 
 ## The same photo, before and after
 
@@ -137,7 +137,7 @@ Numbers come from the test suites in this repository (`cargo test --release`, `n
 
 | Criterion | Spec target | Measured |
 | --- | --- | --- |
-| Bundle size | < 350 KB, zero external requests | **157 KB**, CSP `connect-src 'none'`, 0 requests in the e2e run |
+| Bundle size | < 350 KB, zero external requests | **193 KB**, CSP `connect-src 'none'`, 0 requests in the e2e run |
 | Compression, 10 KB commentary | < 2.4 KB (> 75%) | **1,675 B (83.9%)** |
 | PNG round trip | 100% bit-exact, PSNR > 52 dB | **bit-exact, 74.1 dB** (real 2016×1344 photo, 2 KB payload) |
 | WAV round trip | 100% bit-exact, PSNR > 52 dB | **bit-exact, 58.0 dB** (real speech, 30 s) |
@@ -189,7 +189,7 @@ node web/e2e.mjs
 ## Using the web app
 
 1. **Decoy.** The page opens as *Scratchpad*, a working offline Markdown notepad.
-2. **Unlock.** Open **⚙ Settings**, type the shared passphrase into **Sync key** and press **Connect**. The app never stores or checks the key, so any key "connects": the wrong one just finds nothing.
+2. **Unlock.** Open **⚙ Settings**, type the shared key into **Sync key** and press **Connect**. To make a key, press **New key** and give it to the other person face to face. A key is 5 or more different words from the built-in list (the [EFF large wordlist](https://www.eff.org/dice)); case and extra spaces don't matter. The app refuses anything else, so a key like `password` or `grace and peace` can't be used. It never stores the key or checks whether it is the right one, so any valid key "connects": the wrong one just finds nothing.
 3. **Library.** Choose or drop carrier files. A pool of Web Workers extracts and authenticates each one in parallel. Chunks are grouped by series and progress is shown, e.g. *100% Ready (3/3 carriers)* or *67% (missing chunk 3 of 3)*. A series opens only once it is complete.
 4. **Reader.** Serif typography, adjustable font size, light, sepia and dark themes, and in-memory search. Tap a citation such as *Rom 8:28* to see every loaded passage that cites it.
 5. **Relay.** Write or paste Markdown, choose one or more cover files and press **Create carriers**. The text is shared out across the covers in proportion to what each can safely hold. The embedding mode follows the cover type, and each output is decoded again before it is offered for download. If a cover is too small, you are told how many bytes it can hold.
@@ -203,12 +203,18 @@ node web/e2e.mjs
 `manna-cli` packs and unpacks raw frames and benchmarks the codec. It does not embed into media; use the web app for that.
 
 ```bash
-cargo run --release -p manna-cli -- pack --in study.md --out study.mn --pass "shared passphrase"
+cargo run --release -p manna-cli -- new-key
 ```
 
 ```bash
-cargo run --release -p manna-cli -- unpack --in study.mn --out study.md --pass "shared passphrase"
+cargo run --release -p manna-cli -- pack --in study.md --out study.mn --pass "quiet harbor olive valley lantern"
 ```
+
+```bash
+cargo run --release -p manna-cli -- unpack --in study.mn --out study.md --pass "quiet harbor olive valley lantern"
+```
+
+`pack` takes the same keys as the app: 5 or more different lowercase words from the list, separated by single spaces.
 
 ```bash
 cargo run --release -p manna-cli -- bench
@@ -257,7 +263,7 @@ Each frame follows `SPEC.md` §4.2. No byte of a frame is a plaintext magic numb
 - **No network.** The Content Security Policy forbids every outbound connection (`connect-src 'none'`, `default-src 'none'`). The only scripts are inline scripts and the WASM module embedded in the page.
 - **Volatile state.** Keys and decoded text live in JavaScript and WASM memory only. The app never writes to localStorage, IndexedDB or any cache.
 - **Nothing in the app names it.** The app file holds no Bible text, no project name and no path from the build machine. The compression dictionary, trained on Scripture, ships compressed and encrypted under a key that is also in the file. That defeats keyword scans and string searches, not someone who reverse-engineers the app. The build enforces this with a scan.
-- **Passphrase strength is the security.** The stego traversal salt is fixed (a per-file salt would need a detectable marker). An attacker can therefore test each passphrase guess against every seized file for the cost of one Argon2 run. Use a long passphrase.
+- **Key strength is the security.** The stego traversal salt is fixed (a per-file salt would need a detectable marker). An attacker can therefore test each key guess against every seized file for the cost of one Argon2 run. So the app only accepts keys of 5 or more different words from a 7,773-word list. A key made with **New key** (or `manna-cli new-key`) picks each word uniformly with the browser's or OS's secure random generator, giving about 64 bits: at a million Argon2 guesses a second, searching half the space takes over 250,000 years. A key whose words you pick yourself passes the same check but is much weaker, because people choose predictable words. Use **New key**.
 - **Self-audit.** [`docs/security-self-audit.md`](docs/security-self-audit.md) records what was checked and fixed. It is not an independent review.
 - **Steganalysis.** [`docs/steganalysis.md`](docs/steganalysis.md) runs Sample Pair Analysis against PNG carriers. A typical message does not register. A carrier filled to the 0.15 bpp ceiling is visible to an attacker who targets the edge pixels, so long texts should be split across more covers.
 
@@ -314,6 +320,7 @@ crates/
     src/default_dict.bin                   the shipped dictionary, sealed (see train-dict --sealed)
     src/huffman.rs bitstream.rs codec.rs   Canonical Huffman entropy coder
     src/crypto.rs frame.rs                 Argon2id, ChaCha20-Poly1305, wire frame
+    src/passphrase.rs words.txt            sync-key rule and generator (EFF large wordlist, CC BY 3.0)
     src/gf256.rs rs.rs                     Reed–Solomon over GF(2^8), interleaved
     src/stego/{lsb,qim,dsss}.rs            carrier engines
     src/png.rs                             PNG decode/encode (bypasses canvas noise)
@@ -335,3 +342,5 @@ SPEC.md                    product and engineering specification
 ## License
 
 Dual-licensed under **MIT OR Apache-2.0**, as declared in `Cargo.toml`.
+
+`crates/manna-core/src/words.txt` is the [EFF large wordlist](https://www.eff.org/dice) by the Electronic Frontier Foundation, licensed [CC BY 3.0 US](https://creativecommons.org/licenses/by/3.0/us/), with three words removed (`landlord`, `overlord`, `stegosaur`) because the bundle scan rejects them.

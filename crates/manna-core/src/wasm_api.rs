@@ -107,6 +107,34 @@ pub extern "C" fn pad_dict_default() -> u32 {
     id
 }
 
+/// Checks a sync key: `0` ok, `1` not listed words, `2` too few words, `3` repeated word.
+///
+/// # Safety
+/// `key_ptr` must point to `key_len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn pad_key_check(key_ptr: *const u8, key_len: usize) -> u32 {
+    use crate::passphrase::{check_key, KeyError};
+    match check_key(slice::from_raw_parts(key_ptr, key_len)) {
+        Ok(()) => 0,
+        Err(KeyError::NotWords) => 1,
+        Err(KeyError::TooFewWords) => 2,
+        Err(KeyError::RepeatedWord) => 3,
+        Err(KeyError::NeedMoreRandom) => unreachable!("check_key draws no randomness"),
+    }
+}
+
+/// Builds a new sync key from caller-supplied random bytes (null if they run out).
+///
+/// # Safety
+/// `rand_ptr` must point to `rand_len` readable bytes; `out_len` must be null or writable.
+#[no_mangle]
+pub unsafe extern "C" fn pad_key_new(rand_ptr: *const u8, rand_len: usize, out_len: *mut usize) -> *mut u8 {
+    match crate::passphrase::generate_key(slice::from_raw_parts(rand_ptr, rand_len)) {
+        Ok(key) => export_vec(key.into_bytes(), out_len),
+        Err(_) => core::ptr::null_mut(),
+    }
+}
+
 /// Releases a loaded dictionary handle.
 #[no_mangle]
 pub extern "C" fn pad_dict_free(handle: u32) {

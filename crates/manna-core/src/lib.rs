@@ -15,6 +15,7 @@ pub mod dict;
 pub mod frame;
 pub mod gf256;
 pub mod huffman;
+pub mod passphrase;
 pub mod png;
 pub mod rs;
 #[cfg(feature = "std")]

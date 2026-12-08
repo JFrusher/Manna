@@ -15,7 +15,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const bundle = join(root, "dist/scratchpad.html");
 const shots = process.argv[2];
 const work = mkdtempSync(join(tmpdir(), "manna-e2e-"));
-const PASS = "grace and peace to you";
+const PASS = "quiet harbor olive valley lantern";
 
 const TEXT = `# Romans Study Series — Part 1
 
@@ -187,8 +187,18 @@ execFileSync("ffmpeg", ["-v", "error", "-y", "-i", wavPath, "-c:a", "libmp3lame"
 carriers[carriers.indexOf(wavPath)] = mp3Path;
 await purge();
 
-// 4. Wrong passphrase opens nothing.
-await unlock("not the key");
+// 4. Weak keys are refused; New key makes a valid one. A valid wrong key opens nothing.
+await page.click("#settingsBtn");
+for (const [weak, why] of [["grace and peace to you", /words from the built-in list/], ["quiet harbor olive", /at least 5 words/], ["quiet quiet harbor olive valley", /same word twice/]]) {
+  await page.fill("#syncKey", weak);
+  await page.click("#syncBtn");
+  await page.waitForFunction((re) => new RegExp(re).test(document.getElementById("syncNote").textContent), why.source);
+  assert.ok(await page.isHidden("#app"), `weak key "${weak}" must not unlock`);
+}
+await page.click("#genBtn");
+await page.waitForFunction(() => document.getElementById("syncKey").value.split(" ").length === 5);
+await page.click("#settingsForm button[value=cancel]");
+await unlock("Water  Harbor quiet olive valley");
 await page.setInputFiles("#files", carriers);
 await page.waitForFunction(() => /carrier\(s\) opened/.test(document.getElementById("scanLog").textContent), null, { timeout: 60000 });
 assert.match(await page.textContent("#scanLog"), /^Nothing opened with this sync key\. .*0 carrier\(s\) opened · 3 with nothing/);
