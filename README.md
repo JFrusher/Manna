@@ -194,8 +194,8 @@ node web/e2e.mjs
 4. **Reader.** Serif typography, adjustable font size, light, sepia and dark themes, and in-memory search. Tap a citation such as *Rom 8:28* to see every loaded passage that cites it.
 5. **Relay.** Write or paste Markdown, choose one or more cover files and press **Create carriers**. The text is shared out across the covers in proportion to what each can safely hold. The embedding mode follows the cover type, and each output is decoded again before it is offered for download. If a cover is too small, you are told how many bytes it can hold.
    - **Parity file.** Tick *Use the last cover as a parity file* and the last cover carries the XOR of the other parts' compressed streams. If any one file goes missing, the receiver rebuilds it, and the library shows *chunk N rebuilt from parity*.
-   - **Covers.** Photos (PNG or JPEG) and voice memos (WAV, MP3, M4A) work. Voice memos are decoded and re-written as 48 kHz WAV.
-   - **JPEG metadata.** Output JPEGs get a minimal, neutral EXIF block: the cover's own camera make and model, orientation, resolution, colour space and pixel size. Software, dates, GPS and every other tag from the cover are dropped.
+   - **Covers.** Photos (PNG, JPEG, WebP, BMP) and voice memos (WAV, MP3, M4A) work. A PNG cover gives a PNG; every other photo gives a JPEG. Voice memos are decoded and re-written as 48 kHz WAV.
+   - **JPEG metadata.** An output JPEG keeps the cover's own EXIF (camera, dates, exposure settings), so it looks like the photo it came from. GPS, serial numbers, owner and artist names, maker notes, embedded XMP/IPTC/ICC and the thumbnail are removed. Orientation is set to 1 because the pixels are already rotated, and the pixel size is set to the output's. A cover without EXIF gives a JPEG without EXIF. Two traces remain: the quantisation tables are the browser's (quality 95), not the camera's, and the colour profile is dropped.
 6. **Purge.** The **Purge** button, pressing **Esc** twice, or leaving the page zeroes the key and decoded buffers, ends the workers, clears the DOM and returns to the decoy.
 
 ## Command-line tool
@@ -238,7 +238,7 @@ All three engines live in `crates/manna-core/src/stego/`. Each carries a length 
 
 | Mode | Cover | Technique | Survives | Capacity |
 | --- | --- | --- | --- | --- |
-| **A — LSB** | PNG, WebP, BMP | 2 LSBs of R, G and B in pixels whose Sobel gradient is ≥ 64. The gradient is computed with those LSBs masked off, so sender and receiver select the same pixels. Capped at 0.15 bits per image pixel. Smooth areas such as sky are never touched. | Lossless transfer | ~17 KB per 1280×720 photo |
+| **A — LSB matching** | PNG | 2 low bits of R and G in pixels whose blue-channel Sobel gradient is ≥ 64. Each value moves by the smallest ±1 or ±2 step that gives the wanted bits (matching, not replacement, so SPA's pairs-of-values signature is absent). Blue is never changed, so sender and receiver select the same pixels. Capped at 0.15 bits per image pixel. Smooth areas such as sky are never touched. | Lossless transfer | ~17 KB per 1280×720 photo |
 | **B — QIM** | JPEG | Dithered quantisation index modulation (Δ = 40) on luma DCT coefficients at zig-zag positions 6–20. Each bit goes into 5 keyed (block, coefficient) slots (15 for the length prefix) and is soft-decoded. Paired with RS(255,191) frames. Changes R, G and B equally, so colour is untouched. | Re-compression at Q75 | 0.25 bits per 8×8 block, ~940 B per 2 MP photo |
 | **C — DSSS** | Voice memo (WAV, MP3, M4A as cover) → 16-bit WAV | Informed spread spectrum: each 256-sample segment of channel 0 carries one bit on a keyed pseudo-noise vector band-limited to 3.5–7.5 kHz. The host's projection onto that vector is replaced by ±strength. Strength is 3% of segment energy (−30 dB), floored so that silence stays within ±1 LSB. Segments run in order from the start of the file and the length prefix is repeated 5×, so padding added by codecs does no harm. | Lossless transfer, MP3 128k, AAC 96k (not Opus) | ~680 B per 30 s at 48 kHz |
 
@@ -273,6 +273,7 @@ These are deliberate scope limits or current gaps, listed so you can judge the t
 
 - **No Service Worker.** Browsers refuse to register service workers from `file://` pages and `blob:` URLs. The bundle already works fully offline when opened as a file.
 - **Canvas fingerprinting defences** (Brave, Safari private browsing, Firefox `resistFingerprinting`) add noise to canvas readback. PNG carriers are now decoded in WASM and never touch the canvas. JPEG still goes through the canvas, and QIM tolerates that noise (the e2e test injects ±1 noise into every read).
+- **Audio outputs are WAV.** Browsers cannot write MP3 offline, and AAC/M4A writing is missing from some browsers, so voice memos come out as 16-bit WAV (about 2.9 MB for 30 s). Phones rarely record WAV, so the file itself can draw attention. Send it as a file. The receiver can still read it after MP3 128k or AAC 96k conversion.
 - **Opus voice notes** (WhatsApp, Signal and Telegram voice messages at ~32 kbit/s) remove the 3.5–7.5 kHz band. Measured: the payload does not survive. Send voice memos as files, or use MP3/AAC.
 - **Speaker-to-microphone playback** is not supported.
 - **Image carriers** must not be resized or cropped. Messaging apps that downscale photos (most do by default unless sent "as file" or in HD) destroy the QIM grid. Transparency is flattened to opaque.

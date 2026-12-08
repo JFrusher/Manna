@@ -115,7 +115,7 @@ Plan the garden beds **before** March.</textarea>
   </main>
 
   <main id="relay" class="hidden compose">
-    <p class="muted small">Write or paste Markdown. It is compressed, encrypted with the session key and split across the cover files you choose. JPEG photos survive messaging-app re-compression and voice memos survive MP3 or AAC transcoding (not Opus voice notes); PNG covers need lossless transfer (send as file).</p>
+    <p class="muted small">Write or paste Markdown. It is compressed, encrypted with the session key and split across the cover files you choose. JPEG photos survive messaging-app re-compression and voice memos survive MP3 or AAC transcoding (not Opus voice notes); PNG covers need lossless transfer (send as file). Voice memos come out as WAV files, which phones rarely record: send them as files and expect them to look unusual.</p>
     <textarea id="composeText" aria-label="Text to relay" placeholder="# Title&#10;&#10;Text…"></textarea>
     <p><label>Cover files <input type="file" id="covers" multiple accept="image/png,image/jpeg,image/webp,image/bmp,audio/*,.wav,.mp3,.m4a"></label></p>
     <p><label><input type="checkbox" id="parity"> Use the last cover as a parity file, so any one file can go missing</label></p>
@@ -396,15 +396,15 @@ async function readCarrier(file, asCover = false) {
     if (!img) throw new Error("unsupported PNG (16-bit or interlaced)");
     return { kind: "png", ...img };
   }
-  const kind = buf[0] === 0xff && buf[1] === 0xd8 ? "jpeg" : "png";
-  const camera = asCover && kind === "jpeg" ? coverCamera(buf) : {};
+  /* Every non-PNG photo (JPEG, WebP, BMP) is carried as JPEG. */
+  const kind = "jpeg", exif = asCover ? coverExif(buf) : null;
   const bmp = await createImageBitmap(new Blob([buf]), { premultiplyAlpha: "none", colorSpaceConversion: "none" });
   const cv = new OffscreenCanvas(bmp.width, bmp.height);
   const ctx = cv.getContext("2d", { willReadFrequently: true });
   ctx.drawImage(bmp, 0, 0);
   bmp.close();
   const img = ctx.getImageData(0, 0, cv.width, cv.height);
-  return { kind, width: img.width, height: img.height, data: img.data, camera };
+  return { kind, width: img.width, height: img.height, data: img.data, exif };
 }
 function parseWav(buf) {
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
@@ -667,81 +667,87 @@ function splitText(text, weights) {
   return parts;
 }
 const coverName = (kind) => ({ wav: "memo", png: "IMG", jpeg: "IMG" }[kind]) + `_${1000 + Math.floor(Math.random() * 9000)}.` + ({ wav: "wav", png: "png", jpeg: "jpg" }[kind]);
-/* ---------- neutral EXIF ---------- */
-/* Make/Model from the cover's EXIF (no GPS, serials, software or dates are ever read). */
-/* Make/Model from the cover's EXIF; a malformed EXIF block simply has no camera. */
-function coverCamera(jpeg) {
-  try { return readCamera(jpeg); } catch (e) { if (e instanceof RangeError) return {}; throw e; }
+/* ---------- cover EXIF ---------- */
+/* Outputs carry the cover's own EXIF (IFD0 + Exif IFD), minus GPS, serial numbers, owner
+   names, maker notes, embedded XMP/IPTC/ICC and the thumbnail (IFD1). Orientation is set to
+   1 because the pixels were already rotated on decode; the pixel size is set to the output's. */
+const TYPE_SIZE = [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8];
+const DROP_TAGS = new Set([0x8825, 0x8769, 0xa005, 0x0201, 0x0202, 0x927c, 0xa431, 0xa435, 0xc62f, 0xa420, 0xa430, 0x013b, 0x02bc, 0x83bb, 0x8773]);
+function coverExif(jpeg) {
+  if (jpeg[0] !== 0xff || jpeg[1] !== 0xd8) return null;
+  try { return readExif(jpeg); } catch (e) { if (e instanceof RangeError) return null; throw e; }
 }
-function readCamera(jpeg) {
+function readExif(jpeg) {
   for (let o = 2; o + 4 < jpeg.length && jpeg[o] === 0xff; ) {
     const marker = jpeg[o + 1], len = (jpeg[o + 2] << 8) | jpeg[o + 3];
     if (marker === 0xe1 && tag(jpeg, o + 4) === "Exif") {
-      const t = o + 10, dv = new DataView(jpeg.buffer, jpeg.byteOffset + t, len - 8), le = dv.getUint16(0) === 0x4949;
-      const ifd = dv.getUint32(4, le), out = {};
-      for (let i = 0, n = dv.getUint16(ifd, le); i < n; i++) {
-        const e = ifd + 2 + i * 12, id = dv.getUint16(e, le), count = dv.getUint32(e + 4, le);
-        if ((id === 0x010f || id === 0x0110) && dv.getUint16(e + 2, le) === 2 && count <= 64) {
-          const at = count <= 4 ? e + 8 : dv.getUint32(e + 8, le);
-          out[id] = String.fromCharCode(...new Uint8Array(dv.buffer, dv.byteOffset + at, count)).replace(/[^\x20-\x7e]/g, "");
+      const dv = new DataView(jpeg.buffer, jpeg.byteOffset + o + 10, len - 8), le = dv.getUint16(0) === 0x4949;
+      const readIfd = (at) => {
+        const out = [];
+        for (let i = 0, n = dv.getUint16(at, le); i < n; i++) {
+          const e = at + 2 + i * 12, id = dv.getUint16(e, le), type = dv.getUint16(e + 2, le), count = dv.getUint32(e + 4, le);
+          const size = (TYPE_SIZE[type] || 0) * count;
+          if (!size || DROP_TAGS.has(id)) continue;
+          const from = size <= 4 ? e + 8 : dv.getUint32(e + 8, le);
+          out.push([id, type, count, new Uint8Array(dv.buffer, dv.byteOffset + from, size).slice()]); /* RangeError if out of bounds */
         }
-      }
-      return out;
+        return out;
+      };
+      const ifd0 = dv.getUint32(4, le), entries = readIfd(ifd0);
+      const ptr = new DataView(dv.buffer, dv.byteOffset + ifd0 + 2, dv.getUint16(ifd0, le) * 12);
+      let sub = [];
+      for (let e = 0; e < ptr.byteLength; e += 12) if (ptr.getUint16(e, le) === 0x8769) sub = readIfd(ptr.getUint32(e + 8, le));
+      return { le, ifd0: entries, sub };
     }
     if (marker === 0xda) break;
     o += 2 + len;
   }
-  return {};
+  return null;
 }
-/* APP1 segment: IFD0 (Make, Model, Orientation=1, 72 dpi, YCbCr centred) + Exif IFD (version, sRGB, size). */
-function neutralExif(width, height, camera) {
-  const ascii = (str) => [...str, "\0"].map((c) => c.charCodeAt(0));
-  const ifd0 = [];
-  if (camera[0x010f]) ifd0.push([0x010f, 2, ascii(camera[0x010f])]);
-  if (camera[0x0110]) ifd0.push([0x0110, 2, ascii(camera[0x0110])]);
-  ifd0.push([0x0112, 3, 1], [0x011a, 5, [72, 1]], [0x011b, 5, [72, 1]], [0x0128, 3, 2], [0x0213, 3, 1], [0x8769, 4, 0]);
-  const exif = [[0x9000, 7, ascii("0232").slice(0, 4)], [0xa001, 3, 1], [0xa002, 4, width], [0xa003, 4, height]];
-  const size = (ifd) => 2 + ifd.length * 12 + 4;
-  const extra = (ifd) => ifd.reduce((n, [, type, v]) => n + ((type === 2 || type === 7) && v.length > 4 ? v.length + (v.length & 1) : type === 5 ? 8 : 0), 0);
-  const tiffLen = 8 + size(ifd0) + extra(ifd0) + size(exif) + extra(exif);
-  const buf = new DataView(new ArrayBuffer(10 + tiffLen)), T = 10;
-  [0xff, 0xe1].forEach((b, i) => buf.setUint8(i, b));
-  buf.setUint16(2, 8 + tiffLen);
-  "Exif\0\0".split("").forEach((c, i) => buf.setUint8(4 + i, c.charCodeAt(0)));
-  buf.setUint16(T, 0x4949); buf.setUint16(T + 2, 42, true); buf.setUint32(T + 4, 8, true);
-  const exifAt = 8 + size(ifd0) + extra(ifd0);
-  ifd0[ifd0.length - 1][2] = exifAt;
+/* Builds the APP1 segment in the cover's byte order, copying value bytes verbatim. */
+function exifSegment(exif, width, height) {
+  const { le } = exif;
+  const num = (type, v) => { const b = new DataView(new ArrayBuffer(4)); type === 3 ? b.setUint16(0, v, le) : b.setUint32(0, v, le); return new Uint8Array(b.buffer, 0, TYPE_SIZE[type]); };
+  const set = (ifd, id, type, v) => [...ifd.filter((e) => e[0] !== id), [id, type, 1, num(type, v)]].sort((a, b) => a[0] - b[0]);
+  const sub = set(set(exif.sub, 0xa002, 4, width), 0xa003, 4, height);
+  let ifd0 = set(exif.ifd0, 0x0112, 3, 1);
+  ifd0 = set(ifd0, 0x8769, 4, 0); /* offset filled in below */
+  const size = (ifd) => 2 + ifd.length * 12 + 4 + ifd.reduce((n, e) => n + (e[3].length > 4 ? e[3].length + (e[3].length & 1) : 0), 0);
+  const subAt = 8 + size(ifd0), tiffLen = subAt + size(sub);
+  ifd0 = set(ifd0, 0x8769, 4, subAt);
+  const buf = new Uint8Array(10 + tiffLen), dv = new DataView(buf.buffer), T = 10;
+  buf.set([0xff, 0xe1]); dv.setUint16(2, 8 + tiffLen);
+  buf.set([0x45, 0x78, 0x69, 0x66, 0, 0], 4);
+  dv.setUint16(T, le ? 0x4949 : 0x4d4d); dv.setUint16(T + 2, 42, le); dv.setUint32(T + 4, 8, le);
   const write = (at, ifd) => {
-    let data = at + size(ifd);
-    buf.setUint16(T + at, ifd.length, true);
-    ifd.forEach(([id, type, v], i) => {
-      const e = T + at + 2 + i * 12, count = type === 2 || type === 7 ? v.length : 1;
-      buf.setUint16(e, id, true); buf.setUint16(e + 2, type, true); buf.setUint32(e + 4, count, true);
-      if (type === 3) buf.setUint16(e + 8, v, true);
-      else if (type === 4) buf.setUint32(e + 8, v, true);
-      else if (type === 5) { buf.setUint32(e + 8, data, true); buf.setUint32(T + data, v[0], true); buf.setUint32(T + data + 4, v[1], true); data += 8; }
-      else if (v.length <= 4) v.forEach((b, k) => buf.setUint8(e + 8 + k, b));
-      else { buf.setUint32(e + 8, data, true); v.forEach((b, k) => buf.setUint8(T + data + k, b)); data += v.length + (v.length & 1); }
+    let data = at + 2 + ifd.length * 12 + 4;
+    dv.setUint16(T + at, ifd.length, le);
+    ifd.forEach(([id, type, count, raw], i) => {
+      const e = T + at + 2 + i * 12;
+      dv.setUint16(e, id, le); dv.setUint16(e + 2, type, le); dv.setUint32(e + 4, count, le);
+      if (raw.length <= 4) buf.set(raw, e + 8);
+      else { dv.setUint32(e + 8, data, le); buf.set(raw, T + data); data += raw.length + (raw.length & 1); }
     });
-    buf.setUint32(T + at + 2 + ifd.length * 12, 0, true);
+    dv.setUint32(T + at + 2 + ifd.length * 12, 0, le); /* no IFD1: the thumbnail is dropped */
   };
   write(8, ifd0);
-  write(exifAt, exif);
-  return new Uint8Array(buf.buffer);
+  write(subAt, sub);
+  return buf;
 }
-/* Replaces the encoder's APP0/APP1 headers with the neutral EXIF block. */
-async function withExif(blob, width, height, camera) {
+/* Swaps the encoder's APP0/APP1 headers for the cover's EXIF; a cover without EXIF keeps the encoder's JFIF header. */
+async function withExif(blob, width, height, exif) {
+  if (!exif) return blob;
   const jpeg = new Uint8Array(await blob.arrayBuffer());
   let o = 2;
   while (jpeg[o] === 0xff && (jpeg[o + 1] === 0xe0 || jpeg[o + 1] === 0xe1)) o += 2 + ((jpeg[o + 2] << 8) | jpeg[o + 3]);
-  return new Blob([jpeg.subarray(0, 2), neutralExif(width, height, camera), jpeg.subarray(o)], { type: "image/jpeg" });
+  return new Blob([jpeg.subarray(0, 2), exifSegment(exif, width, height), jpeg.subarray(o)], { type: "image/jpeg" });
 }
 
 async function encodeImage(img, kind) {
   if (kind === "png") return new Blob([S.core.pngEncode(img)], { type: "image/png" });
   const cv = new OffscreenCanvas(img.width, img.height);
   cv.getContext("2d").putImageData(new ImageData(img.data, img.width, img.height), 0, 0);
-  return withExif(await cv.convertToBlob({ type: "image/jpeg", quality: 0.95 }), img.width, img.height, img.camera);
+  return withExif(await cv.convertToBlob({ type: "image/jpeg", quality: 0.95 }), img.width, img.height, img.exif);
 }
 function clearOutputs() {
   for (const a of $("outputs").querySelectorAll("a")) URL.revokeObjectURL(a.href);
