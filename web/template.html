@@ -89,7 +89,7 @@ Plan the garden beds **before** March.</textarea>
     <select id="theme0"><option value="">Light</option><option value="sepia">Sepia</option><option value="dark">Dark</option></select>
     <label for="syncKey">Sync key</label>
     <input id="syncKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
-    <div class="row"><button value="cancel" formnovalidate>Close</button><button class="primary" value="sync" id="syncBtn">Connect</button></div>
+    <div class="row"><button type="button" id="genBtn">New key</button><button value="cancel" formnovalidate>Close</button><button class="primary" value="sync" id="syncBtn">Connect</button></div>
     <p class="small muted" id="syncNote"></p>
   </form>
 </dialog>
@@ -115,7 +115,7 @@ Plan the garden beds **before** March.</textarea>
   </main>
 
   <main id="relay" class="hidden compose">
-    <p class="muted small">Write or paste Markdown. It is compressed, encrypted with the session key and split across the cover files you choose. JPEG photos survive messaging-app re-compression and voice memos survive MP3 or AAC transcoding (not Opus voice notes); PNG covers need lossless transfer (send as file).</p>
+    <p class="muted small">Write or paste Markdown. It is compressed, encrypted with the session key and split across the cover files you choose. Use a PNG cover and send the result as a file whenever you can. JPEG photos survive messaging-app re-compression, but a JPEG carrier can be detected by someone who studies this app, so use JPEG only when a messaging app is the only way to send. Voice memos survive MP3 or AAC transcoding (not Opus voice notes). Voice memos come out as WAV files, which phones rarely record: send them as files and expect them to look unusual.</p>
     <textarea id="composeText" aria-label="Text to relay" placeholder="# Title&#10;&#10;Text…"></textarea>
     <p><label>Cover files <input type="file" id="covers" multiple accept="image/png,image/jpeg,image/webp,image/bmp,audio/*,.wav,.mp3,.m4a"></label></p>
     <p><label><input type="checkbox" id="parity"> Use the last cover as a parity file, so any one file can go missing</label></p>
@@ -140,68 +140,69 @@ Plan the garden beds **before** March.</textarea>
 
 <script id="core-src">
 "use strict";
-/* Thin wrapper over the manna-core WASM ABI (crates/manna-core/src/wasm_api.rs). */
-class MannaCore {
+/* Thin wrapper over the WASM ABI. */
+class PadCore {
   static async create(module) {
     const inst = await WebAssembly.instantiate(module, {});
-    return new MannaCore(inst.exports);
+    return new PadCore(inst.exports);
   }
-  constructor(e) { this.e = e; this.lenPtr = e.manna_alloc(4); }
+  constructor(e) { this.e = e; this.lenPtr = e.pad_alloc(4); }
   mem() { return new Uint8Array(this.e.memory.buffer); }
   put(bytes) {
     const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const cap = Math.max(1, u8.length), p = this.e.manna_alloc(cap);
+    const cap = Math.max(1, u8.length), p = this.e.pad_alloc(cap);
     this.mem().set(u8, p);
     return { p, n: u8.length, cap };
   }
-  drop(...bufs) { for (const b of bufs) { this.mem().fill(0, b.p, b.p + b.cap); this.e.manna_free(b.p, b.cap); } }
+  drop(...bufs) { for (const b of bufs) { this.mem().fill(0, b.p, b.p + b.cap); this.e.pad_free(b.p, b.cap); } }
   take(p) {
     if (!p) return null;
     const n = new DataView(this.e.memory.buffer).getUint32(this.lenPtr, true);
     const out = this.mem().slice(p, p + n);
     this.mem().fill(0, p, p + n);
-    this.e.manna_free(p, n);
+    this.e.pad_free(p, n);
     return out;
   }
-  trainDict() { return this.take(this.e.manna_dict_train_default(this.lenPtr)); }
-  loadDict(bytes) { const b = this.put(bytes); const h = this.e.manna_dict_load(b.p, b.n); this.drop(b); if (!h) throw new Error("dictionary rejected"); this.dict = h; }
-  stegoKey(pass) { const b = this.put(pass); const k = this.take(this.e.manna_stego_key(b.p, b.n, 0, this.lenPtr)); this.drop(b); return k; }
-  compress(text) { const t = this.put(text); const out = this.take(this.e.manna_compress(this.dict, t.p, t.n, this.lenPtr)); this.drop(t); if (!out) throw new Error("compression failed"); return out; }
-  decompress(bytes) { const b = this.put(bytes); const out = this.take(this.e.manna_decompress(this.dict, b.p, b.n, this.lenPtr)); this.drop(b); if (!out) throw new Error("decompression failed"); return out; }
+  loadDict() { const h = this.e.pad_dict_default(); if (!h) throw new Error("dictionary rejected"); this.dict = h; }
+  keyCheck(key) { const b = this.put(key); const r = this.e.pad_key_check(b.p, b.n); this.drop(b); return r; }
+  keyNew() { const r = this.put(crypto.getRandomValues(new Uint8Array(64))); const k = this.take(this.e.pad_key_new(r.p, r.n, this.lenPtr)); this.drop(r); if (!k) throw new Error("key generation failed"); return k; }
+  scanKey(pass) { const b = this.put(pass); const k = this.take(this.e.pad_key(b.p, b.n, 0, this.lenPtr)); this.drop(b); return k; }
+  compress(text) { const t = this.put(text); const out = this.take(this.e.pad_compress(this.dict, t.p, t.n, this.lenPtr)); this.drop(t); if (!out) throw new Error("compression failed"); return out; }
+  decompress(bytes) { const b = this.put(bytes); const out = this.take(this.e.pad_decompress(this.dict, b.p, b.n, this.lenPtr)); this.drop(b); if (!out) throw new Error("decompression failed"); return out; }
   pack(text, pass, series, idx, total, nsym, flags) {
     const salt = crypto.getRandomValues(new Uint8Array(16)), nonce = crypto.getRandomValues(new Uint8Array(12));
     const t = this.put(text), pw = this.put(pass), s = this.put(salt), no = this.put(nonce);
-    const out = this.take(this.e.manna_pack_frame(this.dict, t.p, t.n, pw.p, pw.n, s.p, no.p, series, idx, total, flags, nsym, 0, this.lenPtr));
+    const out = this.take(this.e.pad_pack_frame(this.dict, t.p, t.n, pw.p, pw.n, s.p, no.p, series, idx, total, flags, nsym, 0, this.lenPtr));
     this.drop(t, pw, s, no);
     if (!out) throw new Error("packing failed");
     return out;
   }
   unpack(frame, pass, nsym) {
     const f = this.put(frame), pw = this.put(pass), h = this.put(new Uint8Array(12));
-    const text = this.take(this.e.manna_unpack_frame(this.dict, f.p, f.n, pw.p, pw.n, nsym, 0, h.p, this.lenPtr));
+    const text = this.take(this.e.pad_unpack_frame(this.dict, f.p, f.n, pw.p, pw.n, nsym, 0, h.p, this.lenPtr));
     const hv = new DataView(this.e.memory.buffer, h.p, 12);
     const header = { series: hv.getUint32(0), idx: hv.getUint16(4), total: hv.getUint16(6) };
     this.drop(f, pw, h);
     return text && { header, text };
   }
-  imageCapacity(mode, img) { const b = this.put(img.data); const c = this.e.manna_image_capacity(mode, b.p, b.n, img.width, img.height); this.drop(b); return c; }
+  imageCapacity(mode, img) { const b = this.put(img.data); const c = this.e.pad_image_capacity(mode, b.p, b.n, img.width, img.height); this.drop(b); return c; }
   imageEmbed(mode, key, img, payload) {
     const k = this.put(key), b = this.put(img.data), pl = this.put(payload);
-    const status = this.e.manna_image_embed(mode, k.p, b.p, b.n, img.width, img.height, pl.p, pl.n);
+    const status = this.e.pad_image_embed(mode, k.p, b.p, b.n, img.width, img.height, pl.p, pl.n);
     if (status === 0) img.data.set(this.mem().subarray(b.p, b.p + b.n));
     this.drop(k, b, pl);
     return status;
   }
   imageExtract(mode, key, img) {
     const k = this.put(key), b = this.put(img.data);
-    const out = this.take(this.e.manna_image_extract(mode, k.p, b.p, b.n, img.width, img.height, this.lenPtr));
+    const out = this.take(this.e.pad_image_extract(mode, k.p, b.p, b.n, img.width, img.height, this.lenPtr));
     this.drop(k, b);
     return out;
   }
   /* PNG in WASM: canvas readback can carry anti-fingerprinting noise that breaks LSB data. */
   pngDecode(file) {
     const f = this.put(file), wh = this.put(new Uint8Array(8));
-    const px = this.take(this.e.manna_png_decode(f.p, f.n, wh.p, wh.p + 4, this.lenPtr));
+    const px = this.take(this.e.pad_png_decode(f.p, f.n, wh.p, wh.p + 4, this.lenPtr));
     const dv = new DataView(this.e.memory.buffer, wh.p, 8);
     const img = px && { width: dv.getUint32(0, true), height: dv.getUint32(4, true), data: new Uint8ClampedArray(px.buffer) };
     this.drop(f, wh);
@@ -209,22 +210,22 @@ class MannaCore {
   }
   pngEncode(img) {
     const b = this.put(img.data);
-    const out = this.take(this.e.manna_png_encode(b.p, b.n, img.width, img.height, this.lenPtr));
+    const out = this.take(this.e.pad_png_encode(b.p, b.n, img.width, img.height, this.lenPtr));
     this.drop(b);
     if (!out) throw new Error("PNG encoding failed");
     return out;
   }
-  audioCapacity(wav) { const b = this.put(wav.pcm); const c = this.e.manna_audio_capacity(b.p, wav.pcm.length, wav.channels, wav.rate); this.drop(b); return c; }
+  audioCapacity(wav) { const b = this.put(wav.pcm); const c = this.e.pad_audio_capacity(b.p, wav.pcm.length, wav.channels, wav.rate); this.drop(b); return c; }
   audioEmbed(key, wav, payload) {
     const k = this.put(key), b = this.put(wav.pcm), pl = this.put(payload);
-    const status = this.e.manna_audio_embed(k.p, b.p, wav.pcm.length, wav.channels, wav.rate, pl.p, pl.n);
+    const status = this.e.pad_audio_embed(k.p, b.p, wav.pcm.length, wav.channels, wav.rate, pl.p, pl.n);
     if (status === 0) new Uint8Array(wav.pcm.buffer, wav.pcm.byteOffset, wav.pcm.byteLength).set(this.mem().subarray(b.p, b.p + b.n));
     this.drop(k, b, pl);
     return status;
   }
   audioExtract(key, wav) {
     const k = this.put(key), b = this.put(wav.pcm);
-    const out = this.take(this.e.manna_audio_extract(k.p, b.p, wav.pcm.length, wav.channels, wav.rate, this.lenPtr));
+    const out = this.take(this.e.pad_audio_extract(k.p, b.p, wav.pcm.length, wav.channels, wav.rate, this.lenPtr));
     this.drop(k, b);
     return out;
   }
@@ -240,14 +241,14 @@ function extractFrame(core, key, pass, carrier) {
 </script>
 
 <script id="worker-src" type="text/plain">
-/* Scan worker: derives the stego key once, then extracts + authenticates carriers. */
+/* Scan worker: derives the scan key once, then extracts + authenticates carriers. */
 let core, key, pass;
 onmessage = async ({ data }) => {
   if (data.type === "init") {
-    core = await MannaCore.create(data.module);
-    core.loadDict(data.dict);
+    core = await PadCore.create(data.module);
+    core.loadDict();
     pass = data.pass;
-    key = core.stegoKey(pass);
+    key = core.scanKey(pass);
     postMessage({ type: "ready" });
   } else if (data.type === "scan") {
     let found = null;
@@ -259,7 +260,7 @@ onmessage = async ({ data }) => {
 
 <script>
 "use strict";
-const WASM_B64 = "__MANNA_WASM_B64__";
+const WASM_B64 = "__WASM_B64__";
 const $ = (id) => document.getElementById(id);
 const enc = new TextEncoder(), dec = new TextDecoder();
 
@@ -288,7 +289,20 @@ function renderPad() {
 }
 $("padText").addEventListener("input", renderPad);
 renderPad();
-$("settingsBtn").onclick = () => { $("syncNote").textContent = ""; $("settings").showModal(); };
+$("settingsBtn").onclick = () => { $("syncNote").textContent = ""; $("syncKey").type = "password"; $("settings").showModal(); };
+/* A New key result is dropped if the user typed or closed Settings while it was being made. */
+let keyRequest = 0;
+$("syncKey").addEventListener("input", () => keyRequest++);
+$("settings").addEventListener("close", () => keyRequest++);
+$("genBtn").onclick = async () => {
+  const id = ++keyRequest;
+  const { core } = await loadCore();
+  if (id !== keyRequest) return;
+  $("syncKey").value = dec.decode(core.keyNew());
+  $("syncKey").type = "text";
+  $("syncNote").textContent = "Share this key with the other person in person. Anyone who has it can read what you send.";
+};
+const KEY_PROBLEMS = ["", "Sync keys are words from the built-in list. Press New key to make one.", "Sync keys need at least 5 words. Press New key to make one.", "A sync key can't use the same word twice."];
 $("theme0").onchange = (e) => setTheme(e.target.value);
 function setTheme(t) { if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; }
 
@@ -297,23 +311,29 @@ let S = null;
 $("settingsForm").addEventListener("submit", async (ev) => {
   if (ev.submitter?.value !== "sync") return;
   ev.preventDefault();
-  const pw = $("syncKey").value;
-  if (!pw) return;
-  $("syncNote").textContent = "Connecting…";
+  const pw = enc.encode($("syncKey").value.trim().toLowerCase().split(/\s+/).join(" "));
   $("syncBtn").disabled = true;
-  try { await unlock(enc.encode(pw)); } finally { $("syncBtn").disabled = false; }
+  try {
+    const { module, core } = await loadCore();
+    const problem = core.keyCheck(pw);
+    if (problem) { pw.fill(0); $("syncNote").textContent = KEY_PROBLEMS[problem]; return; }
+    unlock(pw, module, core);
+  } finally { $("syncBtn").disabled = false; }
   $("syncKey").value = "";
+  $("syncKey").type = "password";
   $("settings").close();
 });
 
-async function unlock(pass) {
+async function loadCore() {
   const gz = Uint8Array.from(atob(WASM_B64), (c) => c.charCodeAt(0));
   const bin = await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
   const module = await WebAssembly.compile(bin);
-  const core = await MannaCore.create(module);
-  const dict = core.trainDict();
-  core.loadDict(dict);
-  S = { pass, core, key: core.stegoKey(pass), module, dict, workers: [], queue: [], series: new Map(), seen: new Set(), docs: [] };
+  return { module, core: await PadCore.create(module) };
+}
+
+function unlock(pass, module, core) {
+  core.loadDict();
+  S = { pass, core, key: core.scanKey(pass), module, workers: [], queue: [], series: new Map(), seen: new Set(), docs: [] };
   $("decoy").classList.add("hidden");
   $("app").classList.remove("hidden");
   showTab("library");
@@ -322,7 +342,7 @@ async function unlock(pass) {
 function purge() {
   if (!S) return;
   for (const w of S.workers) w.terminate();
-  S.pass.fill(0); S.key.fill(0); S.dict.fill(0);
+  S.pass.fill(0); S.key.fill(0);
   for (const s of S.series.values()) { for (const c of s.chunks.values()) c.fill(0); s.parity?.fill(0); }
   S = null;
   current = null;
@@ -382,15 +402,15 @@ async function readCarrier(file, asCover = false) {
     if (!img) throw new Error("unsupported PNG (16-bit or interlaced)");
     return { kind: "png", ...img };
   }
-  const kind = buf[0] === 0xff && buf[1] === 0xd8 ? "jpeg" : "png";
-  const camera = asCover && kind === "jpeg" ? coverCamera(buf) : {};
+  /* Every non-PNG photo (JPEG, WebP, BMP) is carried as JPEG. */
+  const kind = "jpeg", exif = asCover ? coverExif(buf) : null;
   const bmp = await createImageBitmap(new Blob([buf]), { premultiplyAlpha: "none", colorSpaceConversion: "none" });
   const cv = new OffscreenCanvas(bmp.width, bmp.height);
   const ctx = cv.getContext("2d", { willReadFrequently: true });
   ctx.drawImage(bmp, 0, 0);
   bmp.close();
   const img = ctx.getImageData(0, 0, cv.width, cv.height);
-  return { kind, width: img.width, height: img.height, data: img.data, camera };
+  return { kind, width: img.width, height: img.height, data: img.data, exif };
 }
 function parseWav(buf) {
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
@@ -433,7 +453,7 @@ async function startWorkers(sess) {
     const w = new Worker(url);
     sess.workers.push(w);
     w.onmessage = ({ data }) => (data.type === "ready" ? (sess.idle.push(w), res()) : onResult(w, data));
-    w.postMessage({ type: "init", module: sess.module, dict: sess.dict, pass: sess.pass });
+    w.postMessage({ type: "init", module: sess.module, pass: sess.pass });
   })));
   URL.revokeObjectURL(url);
 }
@@ -653,81 +673,89 @@ function splitText(text, weights) {
   return parts;
 }
 const coverName = (kind) => ({ wav: "memo", png: "IMG", jpeg: "IMG" }[kind]) + `_${1000 + Math.floor(Math.random() * 9000)}.` + ({ wav: "wav", png: "png", jpeg: "jpg" }[kind]);
-/* ---------- neutral EXIF ---------- */
-/* Make/Model from the cover's EXIF (no GPS, serials, software or dates are ever read). */
-/* Make/Model from the cover's EXIF; a malformed EXIF block simply has no camera. */
-function coverCamera(jpeg) {
-  try { return readCamera(jpeg); } catch (e) { if (e instanceof RangeError) return {}; throw e; }
+/* ---------- cover EXIF ---------- */
+/* Outputs carry the cover's own EXIF (IFD0 + Exif IFD), minus GPS, serial numbers, owner
+   names, maker notes, embedded XMP/IPTC/ICC and the thumbnail (IFD1). Orientation is set to
+   1 because the pixels were already rotated on decode; the pixel size is set to the output's. */
+const TYPE_SIZE = [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8];
+const DROP_TAGS = new Set([0x8825, 0x8769, 0xa005, 0x0201, 0x0202, 0x927c, 0xa431, 0xa435, 0xc62f, 0xa420, 0xa430, 0x013b, 0x02bc, 0x83bb, 0x8773]);
+function coverExif(jpeg) {
+  if (jpeg[0] !== 0xff || jpeg[1] !== 0xd8) return null;
+  try { return readExif(jpeg); } catch (e) { if (e instanceof RangeError) return null; throw e; }
 }
-function readCamera(jpeg) {
+function readExif(jpeg) {
   for (let o = 2; o + 4 < jpeg.length && jpeg[o] === 0xff; ) {
     const marker = jpeg[o + 1], len = (jpeg[o + 2] << 8) | jpeg[o + 3];
     if (marker === 0xe1 && tag(jpeg, o + 4) === "Exif") {
-      const t = o + 10, dv = new DataView(jpeg.buffer, jpeg.byteOffset + t, len - 8), le = dv.getUint16(0) === 0x4949;
-      const ifd = dv.getUint32(4, le), out = {};
-      for (let i = 0, n = dv.getUint16(ifd, le); i < n; i++) {
-        const e = ifd + 2 + i * 12, id = dv.getUint16(e, le), count = dv.getUint32(e + 4, le);
-        if ((id === 0x010f || id === 0x0110) && dv.getUint16(e + 2, le) === 2 && count <= 64) {
-          const at = count <= 4 ? e + 8 : dv.getUint32(e + 8, le);
-          out[id] = String.fromCharCode(...new Uint8Array(dv.buffer, dv.byteOffset + at, count)).replace(/[^\x20-\x7e]/g, "");
+      const dv = new DataView(jpeg.buffer, jpeg.byteOffset + o + 10, len - 8), le = dv.getUint16(0) === 0x4949;
+      const readIfd = (at) => {
+        const out = [];
+        for (let i = 0, n = dv.getUint16(at, le); i < n; i++) {
+          const e = at + 2 + i * 12, id = dv.getUint16(e, le), type = dv.getUint16(e + 2, le), count = dv.getUint32(e + 4, le);
+          const size = (TYPE_SIZE[type] || 0) * count;
+          if (!size || DROP_TAGS.has(id)) continue;
+          const from = size <= 4 ? e + 8 : dv.getUint32(e + 8, le);
+          out.push([id, type, count, new Uint8Array(dv.buffer, dv.byteOffset + from, size).slice()]); /* RangeError if out of bounds */
         }
-      }
-      return out;
+        return out;
+      };
+      const ifd0 = dv.getUint32(4, le), entries = readIfd(ifd0);
+      const ptr = new DataView(dv.buffer, dv.byteOffset + ifd0 + 2, dv.getUint16(ifd0, le) * 12);
+      let sub = [];
+      for (let e = 0; e < ptr.byteLength; e += 12) if (ptr.getUint16(e, le) === 0x8769) sub = readIfd(ptr.getUint32(e + 8, le));
+      return { le, ifd0: entries, sub };
     }
     if (marker === 0xda) break;
     o += 2 + len;
   }
-  return {};
+  return null;
 }
-/* APP1 segment: IFD0 (Make, Model, Orientation=1, 72 dpi, YCbCr centred) + Exif IFD (version, sRGB, size). */
-function neutralExif(width, height, camera) {
-  const ascii = (str) => [...str, "\0"].map((c) => c.charCodeAt(0));
-  const ifd0 = [];
-  if (camera[0x010f]) ifd0.push([0x010f, 2, ascii(camera[0x010f])]);
-  if (camera[0x0110]) ifd0.push([0x0110, 2, ascii(camera[0x0110])]);
-  ifd0.push([0x0112, 3, 1], [0x011a, 5, [72, 1]], [0x011b, 5, [72, 1]], [0x0128, 3, 2], [0x0213, 3, 1], [0x8769, 4, 0]);
-  const exif = [[0x9000, 7, ascii("0232").slice(0, 4)], [0xa001, 3, 1], [0xa002, 4, width], [0xa003, 4, height]];
-  const size = (ifd) => 2 + ifd.length * 12 + 4;
-  const extra = (ifd) => ifd.reduce((n, [, type, v]) => n + ((type === 2 || type === 7) && v.length > 4 ? v.length + (v.length & 1) : type === 5 ? 8 : 0), 0);
-  const tiffLen = 8 + size(ifd0) + extra(ifd0) + size(exif) + extra(exif);
-  const buf = new DataView(new ArrayBuffer(10 + tiffLen)), T = 10;
-  [0xff, 0xe1].forEach((b, i) => buf.setUint8(i, b));
-  buf.setUint16(2, 8 + tiffLen);
-  "Exif\0\0".split("").forEach((c, i) => buf.setUint8(4 + i, c.charCodeAt(0)));
-  buf.setUint16(T, 0x4949); buf.setUint16(T + 2, 42, true); buf.setUint32(T + 4, 8, true);
-  const exifAt = 8 + size(ifd0) + extra(ifd0);
-  ifd0[ifd0.length - 1][2] = exifAt;
+/* Builds the APP1 segment in the cover's byte order, copying value bytes verbatim. */
+function exifSegment(exif, width, height) {
+  const { le } = exif;
+  const num = (type, v) => { const b = new DataView(new ArrayBuffer(4)); type === 3 ? b.setUint16(0, v, le) : b.setUint32(0, v, le); return new Uint8Array(b.buffer, 0, TYPE_SIZE[type]); };
+  const set = (ifd, id, type, v) => [...ifd.filter((e) => e[0] !== id), [id, type, 1, num(type, v)]].sort((a, b) => a[0] - b[0]);
+  const sub = set(set(exif.sub, 0xa002, 4, width), 0xa003, 4, height);
+  let ifd0 = set(exif.ifd0, 0x0112, 3, 1);
+  ifd0 = set(ifd0, 0x8769, 4, 0); /* offset filled in below */
+  const size = (ifd) => 2 + ifd.length * 12 + 4 + ifd.reduce((n, e) => n + (e[3].length > 4 ? e[3].length + (e[3].length & 1) : 0), 0);
+  const subAt = 8 + size(ifd0), tiffLen = subAt + size(sub);
+  if (8 + tiffLen > 0xffff) return null; /* too big for one APP1 segment: the output ships without EXIF */
+  ifd0 = set(ifd0, 0x8769, 4, subAt);
+  const buf = new Uint8Array(10 + tiffLen), dv = new DataView(buf.buffer), T = 10;
+  buf.set([0xff, 0xe1]); dv.setUint16(2, 8 + tiffLen);
+  buf.set([0x45, 0x78, 0x69, 0x66, 0, 0], 4);
+  dv.setUint16(T, le ? 0x4949 : 0x4d4d); dv.setUint16(T + 2, 42, le); dv.setUint32(T + 4, 8, le);
   const write = (at, ifd) => {
-    let data = at + size(ifd);
-    buf.setUint16(T + at, ifd.length, true);
-    ifd.forEach(([id, type, v], i) => {
-      const e = T + at + 2 + i * 12, count = type === 2 || type === 7 ? v.length : 1;
-      buf.setUint16(e, id, true); buf.setUint16(e + 2, type, true); buf.setUint32(e + 4, count, true);
-      if (type === 3) buf.setUint16(e + 8, v, true);
-      else if (type === 4) buf.setUint32(e + 8, v, true);
-      else if (type === 5) { buf.setUint32(e + 8, data, true); buf.setUint32(T + data, v[0], true); buf.setUint32(T + data + 4, v[1], true); data += 8; }
-      else if (v.length <= 4) v.forEach((b, k) => buf.setUint8(e + 8 + k, b));
-      else { buf.setUint32(e + 8, data, true); v.forEach((b, k) => buf.setUint8(T + data + k, b)); data += v.length + (v.length & 1); }
+    let data = at + 2 + ifd.length * 12 + 4;
+    dv.setUint16(T + at, ifd.length, le);
+    ifd.forEach(([id, type, count, raw], i) => {
+      const e = T + at + 2 + i * 12;
+      dv.setUint16(e, id, le); dv.setUint16(e + 2, type, le); dv.setUint32(e + 4, count, le);
+      if (raw.length <= 4) buf.set(raw, e + 8);
+      else { dv.setUint32(e + 8, data, le); buf.set(raw, T + data); data += raw.length + (raw.length & 1); }
     });
-    buf.setUint32(T + at + 2 + ifd.length * 12, 0, true);
+    dv.setUint32(T + at + 2 + ifd.length * 12, 0, le); /* no IFD1: the thumbnail is dropped */
   };
   write(8, ifd0);
-  write(exifAt, exif);
-  return new Uint8Array(buf.buffer);
+  write(subAt, sub);
+  return buf;
 }
-/* Replaces the encoder's APP0/APP1 headers with the neutral EXIF block. */
-async function withExif(blob, width, height, camera) {
+/* Swaps the encoder's APP0/APP1 headers for the cover's EXIF; a cover without EXIF keeps the encoder's JFIF header. */
+async function withExif(blob, width, height, exif) {
+  const segment = exif && exifSegment(exif, width, height);
+  if (!segment) return blob;
   const jpeg = new Uint8Array(await blob.arrayBuffer());
   let o = 2;
   while (jpeg[o] === 0xff && (jpeg[o + 1] === 0xe0 || jpeg[o + 1] === 0xe1)) o += 2 + ((jpeg[o + 2] << 8) | jpeg[o + 3]);
-  return new Blob([jpeg.subarray(0, 2), neutralExif(width, height, camera), jpeg.subarray(o)], { type: "image/jpeg" });
+  return new Blob([jpeg.subarray(0, 2), segment, jpeg.subarray(o)], { type: "image/jpeg" });
 }
 
 async function encodeImage(img, kind) {
   if (kind === "png") return new Blob([S.core.pngEncode(img)], { type: "image/png" });
   const cv = new OffscreenCanvas(img.width, img.height);
   cv.getContext("2d").putImageData(new ImageData(img.data, img.width, img.height), 0, 0);
-  return withExif(await cv.convertToBlob({ type: "image/jpeg", quality: 0.95 }), img.width, img.height, img.camera);
+  return withExif(await cv.convertToBlob({ type: "image/jpeg", quality: 0.95 }), img.width, img.height, img.exif);
 }
 function clearOutputs() {
   for (const a of $("outputs").querySelectorAll("a")) URL.revokeObjectURL(a.href);
@@ -771,7 +799,7 @@ $("makeBtn").onclick = async () => {
       const name = coverName(carrier.kind), li = document.createElement("li"), a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download = a.textContent = name;
-      li.append(a, ` — ${label}, ${frame.length} B payload`);
+      li.append(a, ` — ${label}, ${frame.length} B payload`, carrier.kind === "jpeg" ? " · JPEG carriers can be detected; send a PNG as a file if you can" : "");
       $("outputs").append(li);
     }
     log.textContent = `Done. ${covers.length} carrier(s) ready to save.`;

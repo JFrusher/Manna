@@ -1,6 +1,6 @@
 //! Clean C/WASM ABI exports for `manna-core`.
 //!
-//! All returned heap buffers are prefixed or tracked via `manna_free(ptr, len)`.
+//! All returned heap buffers are prefixed or tracked via `pad_free(ptr, len)`.
 //! Zero external `std` runtime dependencies.
 
 use alloc::boxed::Box;
@@ -10,9 +10,8 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use crate::codec::{compress, decompress, DEFAULT_MAX_DECOMPRESS_BYTES};
-use crate::corpus::TRAINING_CORPUS;
 use crate::crypto::KdfProfile;
-use crate::dict::{StaticDict, DEFAULT_BPE_COUNT};
+use crate::dict::StaticDict;
 use crate::frame::{pack_frame, unpack_frame, NONCE_LEN, SALT_LEN};
 use crate::rs::RsConfig;
 
@@ -40,7 +39,7 @@ static REGISTRY: SyncCell<DictRegistry> = SyncCell(RefCell::new(DictRegistry::ne
 
 /// Allocates `len` bytes in guest memory and returns a pointer (or null if `len == 0`).
 #[no_mangle]
-pub extern "C" fn manna_alloc(len: usize) -> *mut u8 {
+pub extern "C" fn pad_alloc(len: usize) -> *mut u8 {
     if len == 0 {
         return core::ptr::null_mut();
     }
@@ -50,12 +49,12 @@ pub extern "C" fn manna_alloc(len: usize) -> *mut u8 {
     ptr
 }
 
-/// Frees a buffer previously allocated by `manna_alloc` or returned by a `manna_*` API.
+/// Frees a buffer previously allocated by `pad_alloc` or returned by a `manna_*` API.
 ///
 /// # Safety
-/// `ptr` must have been allocated with exact capacity `len` via `manna_alloc` / `manna_*`.
+/// `ptr` must have been allocated with exact capacity `len` via `pad_alloc` / `manna_*`.
 #[no_mangle]
-pub unsafe extern "C" fn manna_free(ptr: *mut u8, len: usize) {
+pub unsafe extern "C" fn pad_free(ptr: *mut u8, len: usize) {
     if ptr.is_null() || len == 0 {
         return;
     }
@@ -80,7 +79,7 @@ fn export_vec(mut buf: Vec<u8>, out_len: *mut usize) -> *mut u8 {
 /// # Safety
 /// `dict_ptr` must point to `dict_len` readable bytes.
 #[no_mangle]
-pub unsafe extern "C" fn manna_dict_load(dict_ptr: *const u8, dict_len: usize) -> u32 {
+pub unsafe extern "C" fn pad_dict_load(dict_ptr: *const u8, dict_len: usize) -> u32 {
     if dict_ptr.is_null() || dict_len == 0 {
         return 0;
     }
@@ -95,24 +94,50 @@ pub unsafe extern "C" fn manna_dict_load(dict_ptr: *const u8, dict_len: usize) -
     id
 }
 
-/// Trains the default built-in `dict_v1.bin` offline and returns its serialized bytes.
+/// Loads the shipped default dictionary, returning a handle `>= 1` (or `0` on error).
+#[no_mangle]
+pub extern "C" fn pad_dict_default() -> u32 {
+    let Ok(dict) = StaticDict::default_shipped() else {
+        return 0;
+    };
+    let mut reg = REGISTRY.0.borrow_mut();
+    let id = reg.next_id;
+    reg.next_id = reg.next_id.wrapping_add(1).max(1);
+    reg.dicts.insert(id, dict);
+    id
+}
+
+/// Checks a sync key: `0` ok, `1` not listed words, `2` too few words, `3` repeated word.
 ///
 /// # Safety
-/// `out_len` must be null or writable.
+/// `key_ptr` must point to `key_len` readable bytes.
 #[no_mangle]
-pub unsafe extern "C" fn manna_dict_train_default(out_len: *mut usize) -> *mut u8 {
-    let Ok(dict) = StaticDict::train(TRAINING_CORPUS, DEFAULT_BPE_COUNT) else {
-        return core::ptr::null_mut();
-    };
-    let Ok(bytes) = dict.to_bytes() else {
-        return core::ptr::null_mut();
-    };
-    export_vec(bytes, out_len)
+pub unsafe extern "C" fn pad_key_check(key_ptr: *const u8, key_len: usize) -> u32 {
+    use crate::passphrase::{check_key, KeyError};
+    match check_key(slice::from_raw_parts(key_ptr, key_len)) {
+        Ok(()) => 0,
+        Err(KeyError::NotWords) => 1,
+        Err(KeyError::TooFewWords) => 2,
+        Err(KeyError::RepeatedWord) => 3,
+        Err(KeyError::NeedMoreRandom) => unreachable!("check_key draws no randomness"),
+    }
+}
+
+/// Builds a new sync key from caller-supplied random bytes (null if they run out).
+///
+/// # Safety
+/// `rand_ptr` must point to `rand_len` readable bytes; `out_len` must be null or writable.
+#[no_mangle]
+pub unsafe extern "C" fn pad_key_new(rand_ptr: *const u8, rand_len: usize, out_len: *mut usize) -> *mut u8 {
+    match crate::passphrase::generate_key(slice::from_raw_parts(rand_ptr, rand_len)) {
+        Ok(key) => export_vec(key.into_bytes(), out_len),
+        Err(_) => core::ptr::null_mut(),
+    }
 }
 
 /// Releases a loaded dictionary handle.
 #[no_mangle]
-pub extern "C" fn manna_dict_free(handle: u32) {
+pub extern "C" fn pad_dict_free(handle: u32) {
     REGISTRY.0.borrow_mut().dicts.remove(&handle);
 }
 
@@ -121,7 +146,7 @@ pub extern "C" fn manna_dict_free(handle: u32) {
 /// # Safety
 /// `in_ptr` must point to `in_len` valid bytes; `out_len` must be valid/writable.
 #[no_mangle]
-pub unsafe extern "C" fn manna_compress(
+pub unsafe extern "C" fn pad_compress(
     dict_handle: u32,
     in_ptr: *const u8,
     in_len: usize,
@@ -146,7 +171,7 @@ pub unsafe extern "C" fn manna_compress(
 /// # Safety
 /// `in_ptr` must point to `in_len` valid bytes; `out_len` must be valid/writable.
 #[no_mangle]
-pub unsafe extern "C" fn manna_decompress(
+pub unsafe extern "C" fn pad_decompress(
     dict_handle: u32,
     in_ptr: *const u8,
     in_len: usize,
@@ -173,7 +198,7 @@ pub unsafe extern "C" fn manna_decompress(
 /// Input pointers must be valid for their respective lengths (`salt_ptr`: 16 B, `nonce_ptr`: 12 B).
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn manna_pack_frame(
+pub unsafe extern "C" fn pad_pack_frame(
     dict_handle: u32,
     plain_ptr: *const u8,
     plain_len: usize,
@@ -237,7 +262,7 @@ pub unsafe extern "C" fn manna_pack_frame(
 /// Pointers must be valid for their respective lengths (`out_header`: 12 B if non-null).
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn manna_unpack_frame(
+pub unsafe extern "C" fn pad_unpack_frame(
     dict_handle: u32,
     frame_ptr: *const u8,
     frame_len: usize,
@@ -289,7 +314,7 @@ mod stego_api {
     /// # Safety
     /// `pass_ptr` must point to `pass_len` bytes; `out_len` must be null or writable.
     #[no_mangle]
-    pub unsafe extern "C" fn manna_stego_key(
+    pub unsafe extern "C" fn pad_key(
         pass_ptr: *const u8,
         pass_len: usize,
         kdf_mode: u8,
@@ -324,7 +349,7 @@ mod stego_api {
     /// # Safety
     /// `rgba_ptr` must point to `rgba_len` bytes.
     #[no_mangle]
-    pub unsafe extern "C" fn manna_image_capacity(mode: u8, rgba_ptr: *const u8, rgba_len: usize, w: u32, h: u32) -> i32 {
+    pub unsafe extern "C" fn pad_image_capacity(mode: u8, rgba_ptr: *const u8, rgba_len: usize, w: u32, h: u32) -> i32 {
         let rgba = slice::from_raw_parts(rgba_ptr, rgba_len);
         let bits = if mode == 0 { lsb::capacity_bits(rgba, w, h) } else { qim::capacity_bits(rgba, w, h) };
         bits.map_or(-1, |b| (b / 8) as i32)
@@ -336,7 +361,7 @@ mod stego_api {
     /// `key_ptr`: 32 bytes; buffers valid for their lengths.
     #[no_mangle]
     #[allow(clippy::too_many_arguments)]
-    pub unsafe extern "C" fn manna_image_embed(
+    pub unsafe extern "C" fn pad_image_embed(
         mode: u8,
         key_ptr: *const u8,
         rgba_ptr: *mut u8,
@@ -357,7 +382,7 @@ mod stego_api {
     /// # Safety
     /// `key_ptr`: 32 bytes; `rgba_ptr` valid for `rgba_len`; `out_len` writable.
     #[no_mangle]
-    pub unsafe extern "C" fn manna_image_extract(
+    pub unsafe extern "C" fn pad_image_extract(
         mode: u8,
         key_ptr: *const u8,
         rgba_ptr: *const u8,
@@ -377,7 +402,7 @@ mod stego_api {
     /// # Safety
     /// `pcm_ptr` must point to `samples` i16 values.
     #[no_mangle]
-    pub unsafe extern "C" fn manna_audio_capacity(pcm_ptr: *const i16, samples: usize, channels: u16, rate: u32) -> i32 {
+    pub unsafe extern "C" fn pad_audio_capacity(pcm_ptr: *const i16, samples: usize, channels: u16, rate: u32) -> i32 {
         if !pcm_ptr.is_aligned() {
             return -1;
         }
@@ -390,7 +415,7 @@ mod stego_api {
     /// # Safety
     /// `key_ptr`: 32 bytes; buffers valid for their lengths.
     #[no_mangle]
-    pub unsafe extern "C" fn manna_audio_embed(
+    pub unsafe extern "C" fn pad_audio_embed(
         key_ptr: *const u8,
         pcm_ptr: *mut i16,
         samples: usize,
@@ -399,7 +424,7 @@ mod stego_api {
         payload_ptr: *const u8,
         payload_len: usize,
     ) -> i32 {
-        // `manna_alloc` buffers are byte buffers; i16 views need 2-byte alignment (dlmalloc gives 8).
+        // `pad_alloc` buffers are byte buffers; i16 views need 2-byte alignment (dlmalloc gives 8).
         if !pcm_ptr.is_aligned() {
             return 2;
         }
@@ -414,7 +439,7 @@ mod stego_api {
     /// # Safety
     /// `key_ptr`: 32 bytes; `pcm_ptr` valid for `samples`; `out_len` writable.
     #[no_mangle]
-    pub unsafe extern "C" fn manna_audio_extract(
+    pub unsafe extern "C" fn pad_audio_extract(
         key_ptr: *const u8,
         pcm_ptr: *const i16,
         samples: usize,
@@ -436,7 +461,7 @@ mod stego_api {
 /// # Safety
 /// `file_ptr` valid for `file_len`; `out_w`, `out_h`, `out_len` writable.
 #[no_mangle]
-pub unsafe extern "C" fn manna_png_decode(
+pub unsafe extern "C" fn pad_png_decode(
     file_ptr: *const u8,
     file_len: usize,
     out_w: *mut u32,
@@ -458,7 +483,7 @@ pub unsafe extern "C" fn manna_png_decode(
 /// # Safety
 /// `rgba_ptr` valid for `rgba_len`; `out_len` writable.
 #[no_mangle]
-pub unsafe extern "C" fn manna_png_encode(rgba_ptr: *const u8, rgba_len: usize, w: u32, h: u32, out_len: *mut usize) -> *mut u8 {
+pub unsafe extern "C" fn pad_png_encode(rgba_ptr: *const u8, rgba_len: usize, w: u32, h: u32, out_len: *mut usize) -> *mut u8 {
     crate::png::encode(w, h, slice::from_raw_parts(rgba_ptr, rgba_len))
         .map_or(core::ptr::null_mut(), |v| export_vec(v, out_len))
 }

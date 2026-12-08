@@ -2,13 +2,14 @@
 //!
 //! Layout of `dict_v1.bin`:
 //! - Magic: `b"MND1"` (4 bytes)
-//! - Version: `u16` LE (= 1)
+//! - Version: `u16` LE (= 2)
 //! - Flags: `u16` LE (= 0)
 //! - `num_macros`: `u16` LE (number of serialized macro strings, IDs 263..512)
 //! - `num_bpe`: `u16` LE (number of BPE merge entries, IDs 512..512+num_bpe; 4096 standard)
 //! - `num_symbols`: `u16` LE (total Huffman alphabet size: 512 + num_bpe)
 //! - `crc32`: `u32` LE (CRC-32 IEEE over bytes `[18..]` of the dictionary)
 //! - Macro entries: `num_macros` * (`sym_id: u16 LE`, `len: u8`, `utf8_bytes: [u8; len]`)
+//! - Citation names: `count: u8`, then `count` * (`len: u8`, full name, `len: u8`, abbreviation)
 //! - BPE merge table: `num_bpe` * (`left: u16 LE`, `right: u16 LE`)
 //! - Canonical Huffman lengths: packed 4-bit nibbles (`(num_symbols + 1) / 2` bytes)
 
@@ -18,11 +19,38 @@ use alloc::vec::Vec;
 
 use crate::bitstream::CodecError;
 use crate::huffman::{build_code_lengths, CanonicalHuffman, MAX_CODE_BITS};
+use chacha20::cipher::{KeyIvInit, StreamCipher};
+use chacha20::ChaCha20;
 
 /// Binary magic header for `dict_v1.bin`.
 pub const DICT_MAGIC: &[u8; 4] = b"MND1";
 /// Dictionary format version.
-pub const DICT_VERSION: u16 = 1;
+pub const DICT_VERSION: u16 = 2;
+/// The default dictionary as shipped: `seal(train(TRAINING_CORPUS).to_bytes())`.
+/// Regenerate with `cargo run -p manna-cli -- train-dict --sealed --out crates/manna-core/src/default_dict.bin`.
+const SEALED_DEFAULT_DICT: &[u8] = include_bytes!("default_dict.bin");
+/// Masks the shipped dictionary so the bundle holds no readable training text. The key
+/// is in the bundle too: this defeats string and keyword scans, not a reverse engineer.
+const SEAL_KEY: [u8; 32] = [0x70, 0xd9, 0x09, 0x92, 0x0c, 0xfc, 0x47, 0x1c, 0x9f, 0xd3, 0x4c, 0xe4, 0xa8, 0x4e, 0xeb, 0xbe, 0xd6, 0xca, 0xf6, 0x18, 0x33, 0xa8, 0x5a, 0x70, 0x0c, 0xe7, 0x89, 0xde, 0x37, 0xd3, 0xc2, 0x26];
+
+fn mask(bytes: &mut [u8]) {
+    ChaCha20::new(&SEAL_KEY.into(), &[0u8; 12].into()).apply_keystream(bytes);
+}
+
+/// Deflates (the masked bytes would not compress in the bundle's gzip) then masks a dictionary.
+pub fn seal(dict_bytes: &[u8]) -> Vec<u8> {
+    let mut out = miniz_oxide::deflate::compress_to_vec(dict_bytes, 10);
+    mask(&mut out);
+    out
+}
+
+/// Inverse of `seal`.
+pub fn unseal(sealed: &[u8]) -> Result<Vec<u8>, CodecError> {
+    let mut packed = sealed.to_vec();
+    mask(&mut packed);
+    miniz_oxide::inflate::decompress_to_vec_with_limit(&packed, MAX_DICT_BYTES).map_err(|_| CodecError::InvalidDictionary)
+}
+
 /// Hard ceiling on serialized dictionary size (64 KB).
 pub const MAX_DICT_BYTES: usize = 65_536;
 
@@ -123,33 +151,25 @@ pub const CANONICAL_BOOKS: [BookEntry; 66] = [
     BookEntry { name: "Revelation", abbr: "Rev" },
 ];
 
-/// Citation book IDs `66..72` for common exact aliases (`Psalm`, `Jn`, `Mt`, `Mk`, `Lk`, `Exod`).
-pub fn citation_full_name(book_id: u8) -> Option<&'static str> {
-    if (book_id as usize) < 66 {
-        Some(CANONICAL_BOOKS[book_id as usize].name)
-    } else {
-        match book_id {
-            66 => Some("Psalm"),
-            67 => Some("Song of Songs"),
-            _ => None,
-        }
+/// Citation names by book ID: `(full name, abbreviation)`; an empty side means "none".
+/// IDs `0..66` are the canonical books, `66..72` common aliases (`Psalm`, `Jn`, `Mt`, `Mk`, `Lk`, `Exod`).
+pub type CitationNames = Vec<(Vec<u8>, Vec<u8>)>;
+
+/// Builds the citation table stored in trained dictionaries.
+pub fn default_citations() -> CitationNames {
+    let mut out: CitationNames =
+        CANONICAL_BOOKS.iter().map(|b| (b.name.as_bytes().to_vec(), b.abbr.as_bytes().to_vec())).collect();
+    for (full, abbr) in [("Psalm", "Psa"), ("Song of Songs", "Jn"), ("", "Mt"), ("", "Mk"), ("", "Lk"), ("", "Exod")] {
+        out.push((full.as_bytes().to_vec(), abbr.as_bytes().to_vec()));
     }
+    out
 }
 
-pub fn citation_abbr_name(book_id: u8) -> Option<&'static str> {
-    if (book_id as usize) < 66 {
-        Some(CANONICAL_BOOKS[book_id as usize].abbr)
-    } else {
-        match book_id {
-            66 => Some("Psa"),
-            67 => Some("Jn"),
-            68 => Some("Mt"),
-            69 => Some("Mk"),
-            70 => Some("Lk"),
-            71 => Some("Exod"),
-            _ => None,
-        }
-    }
+/// Looks up a citation book name (`abbr` selects the abbreviation).
+pub fn citation_name(names: &[(Vec<u8>, Vec<u8>)], book_id: u8, abbr: bool) -> Option<&[u8]> {
+    let (full, short) = names.get(book_id as usize)?;
+    let name = if abbr { short } else { full };
+    (!name.is_empty()).then_some(name.as_slice())
 }
 
 /// Curated 116 theological, biblical, and expository commentary phrases (slots 395..511).
@@ -296,6 +316,8 @@ const WIN_HT_MASK: usize = WIN_HT_SIZE - 1;
 /// Complete domain-specific static dictionary (`dict_v1.bin`).
 #[derive(Debug, Clone)]
 pub struct StaticDict {
+    /// Citation book names by ID (see `default_citations`).
+    pub citations: CitationNames,
     /// Macro phrases/books (symbol IDs `264..512`).
     pub macros: Vec<MacroEntry>,
     /// Lookup from symbol ID (`0..512`) -> index into `macros` (or `None`).
@@ -319,6 +341,11 @@ pub struct StaticDict {
 }
 
 impl StaticDict {
+    /// Loads the shipped default dictionary.
+    pub fn default_shipped() -> Result<Self, CodecError> {
+        Self::from_bytes(&unseal(SEALED_DEFAULT_DICT)?)
+    }
+
     /// Looks up `(left, right)` in the BPE merge table in O(1) time.
     #[inline]
     pub fn lookup_bpe_pair(&self, left: u16, right: u16) -> Option<u16> {
@@ -385,6 +412,7 @@ impl StaticDict {
 
     /// Constructs a `StaticDict` from macro entries, BPE merge rules, static window, and Huffman code lengths.
     pub fn from_parts(
+        citations: CitationNames,
         macros: Vec<MacroEntry>,
         bpe_merges: Vec<BpeMerge>,
         stage1_count: usize,
@@ -453,6 +481,7 @@ impl StaticDict {
         let huffman = CanonicalHuffman::from_code_lengths(code_lens)?;
 
         Ok(Self {
+            citations,
             macros,
             macro_by_sym,
             macro_buckets,
@@ -487,7 +516,7 @@ impl StaticDict {
 
         // Stage 1: Train up to `STAGE1_BPE_COUNT` intra-word / morphological BPE merges (while freq >= 2).
         let max_stage1 = bpe_count.min(STAGE1_BPE_COUNT);
-        let chunks = extract_bpe_training_chunks(corpus.as_bytes(), &macros, &temp_buckets);
+        let chunks = extract_bpe_training_chunks(corpus.as_bytes(), &default_citations(), &macros, &temp_buckets);
         let mut vocab_words: Vec<(Vec<u16>, u32)> = chunks
             .into_iter()
             .map(|(bytes, count)| (bytes.into_iter().map(|b| b as u16).collect(), count))
@@ -512,7 +541,7 @@ impl StaticDict {
         // Stage 2: Build Stage-1 dictionary and train multi-word/punctuation collocation merges
         // across unmatched spans for all remaining BPE slots up to `bpe_count`.
         let temp_lens = vec![13u8; SYM_BPE_BASE as usize + bpe_merges.len()];
-        let stage1_dict = Self::from_parts(macros.clone(), bpe_merges.clone(), stage1_count, Vec::new(), &temp_lens)?;
+        let stage1_dict = Self::from_parts(default_citations(), macros.clone(), bpe_merges.clone(), stage1_count, Vec::new(), &temp_lens)?;
         let mut span_seqs = extract_stage2_spans(corpus.as_bytes(), &stage1_dict);
 
         // Track expanded byte length of each symbol so Stage-2 merges stay <= MAX_STAGE2_EXPANDED_BYTES.
@@ -560,6 +589,7 @@ impl StaticDict {
         let total_syms = SYM_BPE_BASE as usize + bpe_merges.len();
         let init_lens = vec![13u8; total_syms];
         let mut dict = Self::from_parts(
+            default_citations(),
             macros.clone(),
             bpe_merges.clone(),
             stage1_count,
@@ -604,6 +634,18 @@ impl StaticDict {
             body.extend_from_slice(&m.sym_id.to_le_bytes());
             body.push(m.bytes.len() as u8);
             body.extend_from_slice(&m.bytes);
+        }
+
+        if self.citations.len() > u8::MAX as usize {
+            return Err(CodecError::InvalidDictionary);
+        }
+        body.push(self.citations.len() as u8);
+        for name in self.citations.iter().flat_map(|(full, abbr)| [full, abbr]) {
+            if name.len() > u8::MAX as usize {
+                return Err(CodecError::InvalidDictionary);
+            }
+            body.push(name.len() as u8);
+            body.extend_from_slice(name);
         }
 
         for merge in &self.bpe_merges {
@@ -692,6 +734,19 @@ impl StaticDict {
             pos += len;
         }
 
+        let take_name = |pos: &mut usize| -> Result<Vec<u8>, CodecError> {
+            let len = *body.get(*pos).ok_or(CodecError::InvalidDictionary)? as usize;
+            let name = body.get(*pos + 1..*pos + 1 + len).ok_or(CodecError::InvalidDictionary)?;
+            *pos += 1 + len;
+            Ok(name.to_vec())
+        };
+        let num_citations = *body.get(pos).ok_or(CodecError::InvalidDictionary)? as usize;
+        pos += 1;
+        let mut citations = Vec::with_capacity(num_citations);
+        for _ in 0..num_citations {
+            citations.push((take_name(&mut pos)?, take_name(&mut pos)?));
+        }
+
         let bpe_bytes = num_bpe * 4;
         if pos + bpe_bytes > body.len() {
             return Err(CodecError::InvalidDictionary);
@@ -722,7 +777,7 @@ impl StaticDict {
         } else {
             flags_stage1.min(num_bpe)
         };
-        Self::from_parts(macros, bpe_merges, stage1_count, static_window, &code_lens)
+        Self::from_parts(citations, macros, bpe_merges, stage1_count, static_window, &code_lens)
     }
 
     /// Expands any non-citation symbol (`0..256` or `263..512+N`) into `out` using
@@ -1018,7 +1073,7 @@ fn extract_stage2_spans(input: &[u8], stage1_dict: &StaticDict) -> Vec<(Vec<u16>
             raw_start = i;
             continue;
         }
-        if let Some((_cit, len)) = crate::tokenizer::try_match_citation(&input[i..]) {
+        if let Some((_cit, len)) = crate::tokenizer::try_match_citation(&stage1_dict.citations, &input[i..]) {
             flush_raw(&input[raw_start..i], &mut span_syms);
             if span_syms.len() >= 2 {
                 *seq_map.entry(core::mem::take(&mut span_syms)).or_insert(0) += 1;
@@ -1051,6 +1106,7 @@ fn extract_stage2_spans(input: &[u8], stage1_dict: &StaticDict) -> Vec<(Vec<u16>
 
 fn extract_bpe_training_chunks(
     input: &[u8],
+    citations: &[(Vec<u8>, Vec<u8>)],
     macros: &[MacroEntry],
     buckets: &[Vec<u16>],
 ) -> BTreeMap<Vec<u8>, u32> {
@@ -1059,7 +1115,7 @@ fn extract_bpe_training_chunks(
     let mut unmatched_start = 0usize;
 
     while i < input.len() {
-        if let Some((_cit, len)) = crate::tokenizer::try_match_citation(&input[i..]) {
+        if let Some((_cit, len)) = crate::tokenizer::try_match_citation(citations, &input[i..]) {
             if i > unmatched_start {
                 collect_word_chunks(&input[unmatched_start..i], &mut chunks);
             }

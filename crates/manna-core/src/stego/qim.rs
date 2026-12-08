@@ -23,7 +23,7 @@ pub const HEADER_REPS: usize = 15;
 /// Density ceiling, in payload bits per 8x8 block.
 pub const MAX_BITS_PER_BLOCK: f64 = 0.25;
 
-const TAG: &[u8] = b"manna-qim-v1";
+const TAG: &[u8] = b"pad-2-v2";
 
 /// Orthonormal DCT-II basis: `BASIS[k][n] = a(k) cos((2n+1) k pi / 16)`.
 fn basis() -> [[f32; 8]; 8] {

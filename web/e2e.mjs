@@ -1,4 +1,4 @@
-// End-to-end acceptance test for dist/manna.html (Milestone 3) using the preinstalled Playwright.
+// End-to-end acceptance test for dist/scratchpad.html (Milestone 3) using the preinstalled Playwright.
 // Usage: node web/build.mjs && node web/e2e.mjs [screenshot-dir]
 import { createRequire } from "node:module";
 import { copyFileSync, mkdtempSync, writeFileSync, readFileSync, statSync } from "node:fs";
@@ -12,10 +12,10 @@ import { execFileSync } from "node:child_process";
 const { chromium, devices } = createRequire(import.meta.url)("playwright");
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const bundle = join(root, "dist/manna.html");
+const bundle = join(root, "dist/scratchpad.html");
 const shots = process.argv[2];
 const work = mkdtempSync(join(tmpdir(), "manna-e2e-"));
-const PASS = "grace and peace to you";
+const PASS = "quiet harbor olive valley lantern";
 
 const TEXT = `# Romans Study Series — Part 1
 
@@ -83,34 +83,43 @@ const covers = await page.evaluate(async () => {
   return { png: await make(1024, 768, "png"), jpeg: await make(1600, 1200, "jpeg", 0.9) };
 });
 writeFileSync(join(work, "garden.png"), Buffer.from(covers.png));
-/** Big-endian EXIF with camera tags plus identifying tags that must not reach the carrier. */
+/** Big-endian EXIF like a phone's: camera, dates, orientation 6, GPS, a serial number and a thumbnail IFD. */
 function coverExif() {
-  const entries = [[0x010f, "Canon"], [0x0110, "Canon EOS 5D Mark IV"], [0x0131, "Adobe Lightroom 9.3"], [0x0132, "2020:08:10 16:48:56"]];
-  const n = entries.length + 1, dataAt = 8 + 2 + n * 12 + 4;
-  const tiff = Buffer.alloc(dataAt + 200);
-  tiff.write("MM", 0); tiff.writeUInt16BE(42, 2); tiff.writeUInt32BE(8, 4); tiff.writeUInt16BE(n, 8);
-  let data = dataAt;
-  entries.forEach(([id, str], i) => {
-    const e = 10 + i * 12;
-    tiff.writeUInt16BE(id, e); tiff.writeUInt16BE(2, e + 2); tiff.writeUInt32BE(str.length + 1, e + 4); tiff.writeUInt32BE(data, e + 8);
-    tiff.write(str + "\0", data); data += str.length + 2;
-  });
-  const g = 10 + entries.length * 12; // GPS IFD pointer
-  tiff.writeUInt16BE(0x8825, g); tiff.writeUInt16BE(4, g + 2); tiff.writeUInt32BE(1, g + 4); tiff.writeUInt32BE(data, g + 8);
-  const body = Buffer.concat([Buffer.from("Exif\0\0", "binary"), tiff.subarray(0, data + 8)]);
+  const tiff = Buffer.alloc(1024);
+  let data = 600; // out-of-line values live here
+  const ifd = (at, entries, next) => {
+    tiff.writeUInt16BE(entries.length, at);
+    entries.forEach(([id, type, v], i) => {
+      const e = at + 2 + i * 12;
+      tiff.writeUInt16BE(id, e); tiff.writeUInt16BE(type, e + 2);
+      if (type === 2) { tiff.writeUInt32BE(v.length + 1, e + 4); tiff.writeUInt32BE(data, e + 8); tiff.write(v + "\0", data); data += v.length + 2; }
+      else { tiff.writeUInt32BE(1, e + 4); type === 3 ? tiff.writeUInt16BE(v, e + 8) : tiff.writeUInt32BE(v, e + 8); }
+    });
+    tiff.writeUInt32BE(next, at + 2 + entries.length * 12);
+  };
+  tiff.write("MM", 0); tiff.writeUInt16BE(42, 2); tiff.writeUInt32BE(8, 4);
+  ifd(8, [[0x010f, 2, "Canon"], [0x0110, 2, "Canon EOS 5D Mark IV"], [0x0112, 3, 6], [0x0131, 2, "Adobe Lightroom 9.3"], [0x0132, 2, "2020:08:10 16:48:56"], [0x8769, 4, 200], [0x8825, 4, 400]], 500);
+  ifd(200, [[0x9003, 2, "2020:08:10 16:48:56"], [0xa002, 4, 4000], [0xa003, 4, 3000], [0xa431, 2, "SERIAL123456"]], 0);
+  ifd(400, [[0x0001, 2, "N"]], 0); // GPS IFD
+  ifd(500, [[0x0201, 4, 0], [0x0202, 4, 0]], 0); // thumbnail IFD1
+  const body = Buffer.concat([Buffer.from("Exif\0\0", "binary"), tiff.subarray(0, data)]);
   const len = Buffer.alloc(2); len.writeUInt16BE(body.length + 2);
   return Buffer.concat([Buffer.from([0xff, 0xe1]), len, body]);
 }
-/** Lists EXIF tag ids of IFD0 and the Exif sub-IFD, with Make/Model values. */
+/** Reads IFD0 and the Exif sub-IFD of a carrier: tag ids, a few values, and the IFD1 link. */
 function exifTags(jpeg) {
   const app1 = jpeg.indexOf(Buffer.from("Exif\0\0", "binary"));
   assert.ok(app1 > 0, "carrier has an EXIF block");
   const t = jpeg.subarray(app1 + 6), le = t.toString("latin1", 0, 2) === "II";
   const u16 = (o) => (le ? t.readUInt16LE(o) : t.readUInt16BE(o)), u32 = (o) => (le ? t.readUInt32LE(o) : t.readUInt32BE(o));
-  const ifd = (at) => Array.from({ length: u16(at) }, (_, i) => at + 2 + i * 12).map((e) => ({ id: u16(e), count: u32(e + 4), v: u32(e + 8) }));
+  const ifd = (at) => Array.from({ length: u16(at) }, (_, i) => at + 2 + i * 12).map((e) => ({ id: u16(e), type: u16(e + 2), count: u32(e + 4), v: u16(e + 2) === 3 ? u16(e + 8) : u32(e + 8) }));
   const ifd0 = ifd(u32(4)), exif = ifd(ifd0.find((e) => e.id === 0x8769).v);
-  const str = (id) => { const e = ifd0.find((x) => x.id === id); return e && t.toString("latin1", e.v, e.v + e.count - 1); };
-  return { ifd0: ifd0.map((e) => e.id), exif: exif.map((e) => e.id), make: str(0x010f), model: str(0x0110), size: [exif[2].v, exif[3].v] };
+  const val = (list, id) => { const e = list.find((x) => x.id === id); return e && (e.type === 2 ? t.toString("latin1", e.v, e.v + e.count - 1) : e.v); };
+  return {
+    ifd0: ifd0.map((e) => e.id), exif: exif.map((e) => e.id), next: u32(u32(4) + 2 + ifd0.length * 12),
+    make: val(ifd0, 0x010f), model: val(ifd0, 0x0110), orientation: val(ifd0, 0x0112), taken: val(exif, 0x9003),
+    size: [val(exif, 0xa002), val(exif, 0xa003)],
+  };
 }
 const jpegCover = Buffer.from(covers.jpeg);
 writeFileSync(join(work, "holiday.jpg"), Buffer.concat([jpegCover.subarray(0, 2), coverExif(), jpegCover.subarray(2)]));
@@ -158,14 +167,17 @@ for (const link of await page.$$("#outputs a")) {
 assert.deepEqual(carriers.map((p) => p.split(".").pop()).sort(), ["jpg", "png", "wav"]);
 for (const p of carriers) console.log(`carrier ${p.split("/").pop()}: ${statSync(p).size} B`);
 
-// 2b. JPEG carrier: neutral EXIF only (camera kept; software, date, GPS dropped).
+// 2b. JPEG carrier keeps the cover's EXIF minus GPS, serial number and thumbnail; orientation 1, real size.
 const exif = exifTags(readFileSync(carriers.find((p) => p.endsWith(".jpg"))));
 assert.deepEqual(exif, {
-  ifd0: [0x010f, 0x0110, 0x0112, 0x011a, 0x011b, 0x0128, 0x0213, 0x8769],
-  exif: [0x9000, 0xa001, 0xa002, 0xa003],
+  ifd0: [0x010f, 0x0110, 0x0112, 0x0131, 0x0132, 0x8769],
+  exif: [0x9003, 0xa002, 0xa003],
+  next: 0,
   make: "Canon",
   model: "Canon EOS 5D Mark IV",
-  size: [1600, 1200],
+  orientation: 1,
+  taken: "2020:08:10 16:48:56",
+  size: [1200, 1600], // orientation 6: the browser rotated the 1600x1200 pixels on decode
 });
 
 // 3. A messaging app re-compresses the JPEG at quality 75.
@@ -187,8 +199,21 @@ execFileSync("ffmpeg", ["-v", "error", "-y", "-i", wavPath, "-c:a", "libmp3lame"
 carriers[carriers.indexOf(wavPath)] = mp3Path;
 await purge();
 
-// 4. Wrong passphrase opens nothing.
-await unlock("not the key");
+// 4. Weak keys are refused; New key makes a valid one. A valid wrong key opens nothing.
+await page.click("#settingsBtn");
+for (const [weak, why] of [["grace and peace to you", /words from the built-in list/], ["quiet harbor olive", /at least 5 words/], ["quiet quiet harbor olive valley", /same word twice/]]) {
+  await page.fill("#syncKey", weak);
+  await page.click("#syncBtn");
+  await page.waitForFunction((re) => new RegExp(re).test(document.getElementById("syncNote").textContent), why.source);
+  assert.ok(await page.isHidden("#app"), `weak key "${weak}" must not unlock`);
+}
+await page.fill("#syncKey", "");
+await page.click("#genBtn");
+await page.waitForFunction(() => new Set(document.getElementById("syncKey").value.split(" ").filter(Boolean)).size === 5);
+await page.click("#syncBtn");
+await page.waitForSelector("#app:not(.hidden)"); // the generated key is accepted
+await purge();
+await unlock("Water  Harbor quiet olive valley"); // valid, but not the sender's key
 await page.setInputFiles("#files", carriers);
 await page.waitForFunction(() => /carrier\(s\) opened/.test(document.getElementById("scanLog").textContent), null, { timeout: 60000 });
 assert.match(await page.textContent("#scanLog"), /^Nothing opened with this sync key\. .*0 carrier\(s\) opened · 3 with nothing/);

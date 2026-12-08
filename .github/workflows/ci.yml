@@ -43,4 +43,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: manna-html
-          path: dist/manna.html
+          path: dist/scratchpad.html

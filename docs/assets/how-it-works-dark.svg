@@ -81,6 +81,6 @@ text{font-family:'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',G
 <circle cx="964" cy="550" r="15" fill="#3b3020"/>
 <text x="964" y="556" font-size="16" font-weight="700" text-anchor="middle" class="g">5</text>
 <text x="990" y="557" font-size="21" font-weight="600">Unlock</text>
-<text x="952" y="598" font-size="15" class="m">manna.html looks like</text><text x="952" y="620" font-size="15" class="m">a plain notes app</text><text x="952" y="642" font-size="15" class="m">Settings → “Sync key”</text><text x="952" y="664" font-size="15" class="m">opens the library</text></g>
+<text x="952" y="598" font-size="15" class="m">the app looks like</text><text x="952" y="620" font-size="15" class="m">a plain notes app</text><text x="952" y="642" font-size="15" class="m">Settings → “Sync key”</text><text x="952" y="664" font-size="15" class="m">opens the library</text></g>
 <text x="56" y="766" font-size="15" class="m">No server, no account, no network: the page's Content Security Policy blocks every outbound request.</text>
 </svg>

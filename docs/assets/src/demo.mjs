@@ -1,4 +1,4 @@
-// Records the README's phone screenshots and demo GIF from the real app (dist/manna.html).
+// Records the README's phone screenshots and demo GIF from the real app (dist/scratchpad.html).
 // Usage: node web/build.mjs && node docs/assets/src/demo.mjs
 import { createRequire } from "node:module";
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
@@ -10,10 +10,10 @@ import { execFileSync } from "node:child_process";
 const { chromium, devices } = createRequire(import.meta.url)("playwright");
 const root = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const assets = join(root, "docs/assets");
-const app = pathToFileURL(join(root, "dist/manna.html")).href;
+const app = pathToFileURL(join(root, "dist/scratchpad.html")).href;
 const fixtures = join(root, "crates/manna-core/tests/fixtures");
 const work = mkdtempSync(join(tmpdir(), "manna-demo-"));
-const PASS = "still waters";
+const PASS = "quiet harbor olive valley lantern";
 const PSALM = readFileSync(join(assets, "psalm23.md"), "utf8");
 
 const browser = await chromium.launch();

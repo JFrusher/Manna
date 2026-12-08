@@ -33,7 +33,7 @@ pub const MIN_STRENGTH: f32 = 5.0;
 pub const MIN_SAMPLE_RATE: u32 = 16_000;
 
 const FIR_TAPS: usize = 31;
-const TAG: &[u8] = b"manna-dsss-v1";
+const TAG: &[u8] = b"pad-3-v2";
 
 /// Hamming-windowed sinc band-pass FIR for `BAND_LO_HZ..BAND_HI_HZ`.
 fn band_pass(sample_rate: u32) -> [f32; FIR_TAPS] {

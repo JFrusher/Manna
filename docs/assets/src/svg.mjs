@@ -98,7 +98,7 @@ function howItWorks(t) {
     ["Read", [["Rendered in memory only", "m"], ["Search, cross-references", "m"], ["Purge wipes every buffer", "m"], ["Nothing written to disk", "m"]]],
     ["Verify", [["Poly1305 tag must match", "m"], ["Reed–Solomon fixes damage", "m"], ["Chunks reassemble by", "m"], ["series and index", "m"]]],
     ["Find", [["Same key → same spots", "m"], ["Web Workers scan files", "m"], ["Wrong key: nothing found,", "m"], ["the file looks untouched", "m"]]],
-    ["Unlock", [["manna.html looks like", "m"], ["a plain notes app", "m"], ["Settings → “Sync key”", "m"], ["opens the library", "m"]]],
+    ["Unlock", [["the app looks like", "m"], ["a plain notes app", "m"], ["Settings → “Sync key”", "m"], ["opens the library", "m"]]],
   ];
   // The packet's route: along the top row, down the right side, back along the bottom row.
   const xStart = x0 - 26, midR = xs[3] + cw + 34, travel = 10, period = 12, W = midR + x0 - 26;

@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://github.com/JFrusher/Manna/actions/workflows/ci.yml"><img src="https://github.com/JFrusher/Manna/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
-  <img src="https://img.shields.io/badge/app-one%20159%20KB%20HTML%20file-b07a1e?style=flat-square" alt="One 159 KB HTML file">
+  <img src="https://img.shields.io/badge/app-one%20193%20KB%20HTML%20file-b07a1e?style=flat-square" alt="One 193 KB HTML file">
   <img src="https://img.shields.io/badge/network%20requests-0-b07a1e?style=flat-square" alt="Zero network requests">
   <a href="Cargo.toml"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-7d6b55?style=flat-square" alt="License: MIT OR Apache-2.0"></a>
 </p>
@@ -53,11 +53,11 @@ It is built for believers in places where a Bible is banned, confiscated or watc
 | | |
 | --- | --- |
 | **Hides text in everyday files** | PNG and JPEG photos, and WAV, MP3 or M4A voice memos. The file still opens and looks or sounds the same. |
-| **Looks like something else** | `manna.html` opens as *Scratchpad*, a working Markdown notepad. The library appears only after a key is typed into **Settings → Sync key**. |
-| **Encrypts everything** | Argon2id turns the passphrase into a key; ChaCha20-Poly1305 encrypts and authenticates. Without the key, the hidden bits read as noise. |
+| **Looks like something else** | The app opens as *Scratchpad*, a working Markdown notepad. The library appears only after a key is typed into **Settings → Sync key**. |
+| **Encrypts everything** | Argon2id turns the sync key into an encryption key; ChaCha20-Poly1305 encrypts and authenticates. Without the key, the hidden bits read as noise. |
 | **Survives the trip** | JPEG carriers survive re-compression at quality 75. Voice memos survive MP3 128k and AAC 96k. Reed–Solomon codes repair damaged bytes. |
 | **Splits long texts** | A study can be spread over several photos, with an optional parity file that rebuilds any one that goes missing. |
-| **Fits on anything** | The whole app is one 159 KB HTML file. Copy it to a phone, USB stick or SD card. It needs no install, account or connection, and its Content Security Policy blocks every network request. |
+| **Fits on anything** | The whole app is one 193 KB HTML file. Copy it to a phone, USB stick or SD card. It needs no install, account or connection, and its Content Security Policy blocks every network request. |
 | **Keeps text in memory only** | Decrypted text is never written to storage. **Purge**, or pressing **Esc** twice, clears it and returns to the notepad. |
 
 ## See it work
@@ -92,9 +92,9 @@ The two photos were made a moment earlier in the app's **Relay** tab, from the s
 
 The sender writes or pastes Markdown in the **Relay** tab and picks one or more cover files. Manna compresses the text with a codec trained on biblical vocabulary, encrypts it, adds error-correcting bytes, and writes the result into positions picked by a stream keyed from the passphrase. Every output file is decoded again before it is offered for download.
 
-The recipient opens `manna.html`, enters the same passphrase, and opens the files. The same key gives the same positions, so the app knows where to look. A wrong key gives different positions, so the app finds nothing in the file and shows nothing.
+The recipient opens the app, enters the same passphrase, and opens the files. The same key gives the same positions, so the app knows where to look. A wrong key gives different positions, so the app finds nothing in the file and shows nothing.
 
-Every layer is Rust (`manna-core`), compiled to a 237 KB WebAssembly module (90 KB gzipped) and inlined into the page. The native tests and the browser run the same code.
+Every layer is Rust (`manna-core`), compiled to a 260 KB WebAssembly module (113 KB gzipped) and inlined into the page. The native tests and the browser run the same code.
 
 ## The same photo, before and after
 
@@ -137,7 +137,7 @@ Numbers come from the test suites in this repository (`cargo test --release`, `n
 
 | Criterion | Spec target | Measured |
 | --- | --- | --- |
-| Bundle size | < 350 KB, zero external requests | **159 KB**, CSP `connect-src 'none'`, 0 requests in the e2e run |
+| Bundle size | < 350 KB, zero external requests | **193 KB**, CSP `connect-src 'none'`, 0 requests in the e2e run |
 | Compression, 10 KB commentary | < 2.4 KB (> 75%) | **1,675 B (83.9%)** |
 | PNG round trip | 100% bit-exact, PSNR > 52 dB | **bit-exact, 74.1 dB** (real 2016×1344 photo, 2 KB payload) |
 | WAV round trip | 100% bit-exact, PSNR > 52 dB | **bit-exact, 58.0 dB** (real speech, 30 s) |
@@ -164,11 +164,13 @@ Compression across payload sizes (`manna-cli bench`):
 rustup target add wasm32-unknown-unknown
 ```
 
-Build the single-file web app (writes `dist/manna.html`):
+Build the single-file web app (writes `dist/scratchpad.html`):
 
 ```bash
 node web/build.mjs
 ```
+
+To give the file another name, pass it: `node web/build.mjs notes.html`. The build fails if the file name, the page, or the WASM inside it (decoded from base64 and gzip, as a forensic tool would) contains a word such as *manna*, *bible*, *psalm* or *jesus*.
 
 Run the Rust test suites (codec, crypto, FEC, steganography):
 
@@ -182,18 +184,18 @@ Run the browser acceptance test against the built bundle:
 node web/e2e.mjs
 ```
 
-`dist/manna.html` is self-contained. Copy it to a phone, a USB stick or a microSD card and open it from there.
+`dist/scratchpad.html` is self-contained. Copy it to a phone, a USB stick or a microSD card and open it from there.
 
 ## Using the web app
 
 1. **Decoy.** The page opens as *Scratchpad*, a working offline Markdown notepad.
-2. **Unlock.** Open **⚙ Settings**, type the shared passphrase into **Sync key** and press **Connect**. The app never stores or checks the key, so any key "connects": the wrong one just finds nothing.
+2. **Unlock.** Open **⚙ Settings**, type the shared key into **Sync key** and press **Connect**. To make a key, press **New key** and give it to the other person face to face. A key is 5 or more different words from the built-in list (the [EFF large wordlist](https://www.eff.org/dice)); case and extra spaces don't matter. The app refuses anything else, so a key like `password` or `grace and peace` can't be used. It never stores the key or checks whether it is the right one, so any valid key "connects": the wrong one just finds nothing.
 3. **Library.** Choose or drop carrier files. A pool of Web Workers extracts and authenticates each one in parallel. Chunks are grouped by series and progress is shown, e.g. *100% Ready (3/3 carriers)* or *67% (missing chunk 3 of 3)*. A series opens only once it is complete.
 4. **Reader.** Serif typography, adjustable font size, light, sepia and dark themes, and in-memory search. Tap a citation such as *Rom 8:28* to see every loaded passage that cites it.
 5. **Relay.** Write or paste Markdown, choose one or more cover files and press **Create carriers**. The text is shared out across the covers in proportion to what each can safely hold. The embedding mode follows the cover type, and each output is decoded again before it is offered for download. If a cover is too small, you are told how many bytes it can hold.
    - **Parity file.** Tick *Use the last cover as a parity file* and the last cover carries the XOR of the other parts' compressed streams. If any one file goes missing, the receiver rebuilds it, and the library shows *chunk N rebuilt from parity*.
-   - **Covers.** Photos (PNG or JPEG) and voice memos (WAV, MP3, M4A) work. Voice memos are decoded and re-written as 48 kHz WAV.
-   - **JPEG metadata.** Output JPEGs get a minimal, neutral EXIF block: the cover's own camera make and model, orientation, resolution, colour space and pixel size. Software, dates, GPS and every other tag from the cover are dropped.
+   - **Covers.** Photos (PNG, JPEG, WebP, BMP) and voice memos (WAV, MP3, M4A) work. A PNG cover gives a PNG; every other photo gives a JPEG. Voice memos are decoded and re-written as 48 kHz WAV.
+   - **JPEG metadata.** An output JPEG keeps the cover's own EXIF (camera, dates, exposure settings), so it looks like the photo it came from. GPS, serial numbers, owner and artist names, maker notes, embedded XMP/IPTC/ICC and the thumbnail are removed. Orientation is set to 1 because the pixels are already rotated, and the pixel size is set to the output's. A cover without EXIF gives a JPEG without EXIF. Two traces remain: the quantisation tables are the browser's (quality 95), not the camera's, and the colour profile is dropped.
 6. **Purge.** The **Purge** button, pressing **Esc** twice, or leaving the page zeroes the key and decoded buffers, ends the workers, clears the DOM and returns to the decoy.
 
 ## Command-line tool
@@ -201,12 +203,18 @@ node web/e2e.mjs
 `manna-cli` packs and unpacks raw frames and benchmarks the codec. It does not embed into media; use the web app for that.
 
 ```bash
-cargo run --release -p manna-cli -- pack --in study.md --out study.mn --pass "shared passphrase"
+cargo run --release -p manna-cli -- new-key
 ```
 
 ```bash
-cargo run --release -p manna-cli -- unpack --in study.mn --out study.md --pass "shared passphrase"
+cargo run --release -p manna-cli -- pack --in study.md --out study.mn --pass "quiet harbor olive valley lantern"
 ```
+
+```bash
+cargo run --release -p manna-cli -- unpack --in study.mn --out study.md --pass "quiet harbor olive valley lantern"
+```
+
+`pack` takes the same keys as the app: 5 or more different lowercase words from the list, separated by single spaces.
 
 ```bash
 cargo run --release -p manna-cli -- bench
@@ -214,6 +222,12 @@ cargo run --release -p manna-cli -- bench
 
 ```bash
 cargo run --release -p manna-cli -- train-dict --out dict_v1.bin
+```
+
+The app ships a pre-trained dictionary, compressed and encrypted, in `crates/manna-core/src/default_dict.bin`. After changing the training text or the tokenizer, regenerate it (a test fails until you do):
+
+```bash
+cargo run --release -p manna-cli -- train-dict --sealed --out crates/manna-core/src/default_dict.bin
 ```
 
 `pack` and `unpack` also accept `--dict`, `--series`, `--chunk`, `--total`, `--overhead <14..30>` (Reed–Solomon overhead in percent) and `--fast-kdf` (a test-only Argon2 profile).
@@ -224,7 +238,7 @@ All three engines live in `crates/manna-core/src/stego/`. Each carries a length 
 
 | Mode | Cover | Technique | Survives | Capacity |
 | --- | --- | --- | --- | --- |
-| **A — LSB** | PNG, WebP, BMP | 2 LSBs of R, G and B in pixels whose Sobel gradient is ≥ 64. The gradient is computed with those LSBs masked off, so sender and receiver select the same pixels. Capped at 0.15 bits per image pixel. Smooth areas such as sky are never touched. | Lossless transfer | ~17 KB per 1280×720 photo |
+| **A — LSB matching** | PNG | 2 low bits of R and G in pixels whose blue-channel Sobel gradient is ≥ 64. Each value moves by the smallest ±1 or ±2 step that gives the wanted bits (matching, not replacement, so SPA's pairs-of-values signature is absent). Blue is never changed, so sender and receiver select the same pixels. Capped at 0.15 bits per image pixel. Smooth areas such as sky are never touched. | Lossless transfer | ~17 KB per 1280×720 photo |
 | **B — QIM** | JPEG | Dithered quantisation index modulation (Δ = 40) on luma DCT coefficients at zig-zag positions 6–20. Each bit goes into 5 keyed (block, coefficient) slots (15 for the length prefix) and is soft-decoded. Paired with RS(255,191) frames. Changes R, G and B equally, so colour is untouched. | Re-compression at Q75 | 0.25 bits per 8×8 block, ~940 B per 2 MP photo |
 | **C — DSSS** | Voice memo (WAV, MP3, M4A as cover) → 16-bit WAV | Informed spread spectrum: each 256-sample segment of channel 0 carries one bit on a keyed pseudo-noise vector band-limited to 3.5–7.5 kHz. The host's projection onto that vector is replaced by ±strength. Strength is 3% of segment energy (−30 dB), floored so that silence stays within ±1 LSB. Segments run in order from the start of the file and the length prefix is repeated 5×, so padding added by codecs does no harm. | Lossless transfer, MP3 128k, AAC 96k (not Opus) | ~680 B per 30 s at 48 kHz |
 
@@ -248,9 +262,10 @@ Each frame follows `SPEC.md` §4.2. No byte of a frame is a plaintext magic numb
 - **Indistinguishability.** Embedded bits are ciphertext, and positions and length are whitened by the keyed stream. Embedding density stays below the spec's statistical ceilings.
 - **No network.** The Content Security Policy forbids every outbound connection (`connect-src 'none'`, `default-src 'none'`). The only scripts are inline scripts and the WASM module embedded in the page.
 - **Volatile state.** Keys and decoded text live in JavaScript and WASM memory only. The app never writes to localStorage, IndexedDB or any cache.
-- **Passphrase strength is the security.** The stego traversal salt is fixed (a per-file salt would need a detectable marker). An attacker can therefore test each passphrase guess against every seized file for the cost of one Argon2 run. Use a long passphrase.
+- **Nothing in the app names it.** The app file holds no Bible text, no project name and no path from the build machine. The compression dictionary, trained on Scripture, ships compressed and encrypted under a key that is also in the file. That defeats keyword scans and string searches, not someone who reverse-engineers the app. The build enforces this with a scan.
+- **Key strength is the security.** The stego traversal salt is fixed (a per-file salt would need a detectable marker). An attacker can therefore test each key guess against every seized file for the cost of one Argon2 run. So the app only accepts keys of 5 or more different words from a 7,773-word list. A key made with **New key** (or `manna-cli new-key`) picks each word uniformly with the browser's or OS's secure random generator, giving about 64 bits: at a million Argon2 guesses a second, searching half the space takes over 250,000 years. A key whose words you pick yourself passes the same check but is much weaker, because people choose predictable words. Use **New key**.
 - **Self-audit.** [`docs/security-self-audit.md`](docs/security-self-audit.md) records what was checked and fixed. It is not an independent review.
-- **Steganalysis.** [`docs/steganalysis.md`](docs/steganalysis.md) runs Sample Pair Analysis against PNG carriers. A typical message does not register. A carrier filled to the 0.15 bpp ceiling is visible to an attacker who targets the edge pixels, so long texts should be split across more covers.
+- **Steganalysis.** [`docs/steganalysis.md`](docs/steganalysis.md) tests the engines against SPA and against trained machine-learning detectors on 71 photos. **PNG:** a typical message is not detected (P_E 0.49, chance is 0.50). Against full carriers the detector reaches about two-thirds balanced accuracy (P_E 0.33), so split long texts across more covers. **JPEG: carriers are detected** (P_E 0.007). The coarse quantisation that lets a message survive re-compression is exactly what the detector sees. The app therefore tells senders to use a PNG cover sent as a file whenever they can, and to keep JPEG for when a messaging app is the only way to send. It marks every JPEG output with that warning.
 
 ## Known limitations
 
@@ -258,6 +273,7 @@ These are deliberate scope limits or current gaps, listed so you can judge the t
 
 - **No Service Worker.** Browsers refuse to register service workers from `file://` pages and `blob:` URLs. The bundle already works fully offline when opened as a file.
 - **Canvas fingerprinting defences** (Brave, Safari private browsing, Firefox `resistFingerprinting`) add noise to canvas readback. PNG carriers are now decoded in WASM and never touch the canvas. JPEG still goes through the canvas, and QIM tolerates that noise (the e2e test injects ±1 noise into every read).
+- **Audio outputs are WAV.** Browsers cannot write MP3 offline, and AAC/M4A writing is missing from some browsers, so voice memos come out as 16-bit WAV (about 2.9 MB for 30 s). Phones rarely record WAV, so the file itself can draw attention. Send it as a file. The receiver can still read it after MP3 128k or AAC 96k conversion.
 - **Opus voice notes** (WhatsApp, Signal and Telegram voice messages at ~32 kbit/s) remove the 3.5–7.5 kHz band. Measured: the payload does not survive. Send voice memos as files, or use MP3/AAC.
 - **Speaker-to-microphone playback** is not supported.
 - **Image carriers** must not be resized or cropped. Messaging apps that downscale photos (most do by default unless sent "as file" or in HD) destroy the QIM grid. Transparency is flattened to opaque.
@@ -302,8 +318,10 @@ The first command embeds `docs/assets/psalm23.md` into the NASA sunrise photo an
 crates/
   manna-core/              Rust library (rlib + cdylib for wasm32)
     src/tokenizer.rs dict.rs corpus.rs     domain tokenizer + static dictionary trainer
+    src/default_dict.bin                   the shipped dictionary, sealed (see train-dict --sealed)
     src/huffman.rs bitstream.rs codec.rs   Canonical Huffman entropy coder
     src/crypto.rs frame.rs                 Argon2id, ChaCha20-Poly1305, wire frame
+    src/passphrase.rs words.txt            sync-key rule and generator (EFF large wordlist, CC BY 3.0)
     src/gf256.rs rs.rs                     Reed–Solomon over GF(2^8), interleaved
     src/stego/{lsb,qim,dsss}.rs            carrier engines
     src/png.rs                             PNG decode/encode (bypasses canvas noise)
@@ -316,7 +334,7 @@ crates/
   manna-cli/               native pack / unpack / bench / train-dict tool
 web/
   template.html            app source (decoy, library, reader, relay, workers)
-  build.mjs                zero-dependency bundler → dist/manna.html
+  build.mjs                zero-dependency bundler + giveaway scan → dist/scratchpad.html
   e2e.mjs                  Playwright acceptance test (Milestone 3, parity, EXIF, phone viewport)
 docs/assets/               README graphics; src/ holds the scripts that generate them
 SPEC.md                    product and engineering specification
@@ -325,3 +343,5 @@ SPEC.md                    product and engineering specification
 ## License
 
 Dual-licensed under **MIT OR Apache-2.0**, as declared in `Cargo.toml`.
+
+`crates/manna-core/src/words.txt` is the [EFF large wordlist](https://www.eff.org/dice) by the Electronic Frontier Foundation, licensed [CC BY 3.0 US](https://creativecommons.org/licenses/by/3.0/us/), with three words removed (`landlord`, `overlord`, `stegosaur`) because the bundle scan rejects them.

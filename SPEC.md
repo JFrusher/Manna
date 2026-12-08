@@ -73,7 +73,7 @@
 
 ### 4.1 Domain-Specific Compression Pipeline
 
-General-purpose compression (Gzip/Deflate) performs poorly on small (< 4 KB) text blocks because the dictionary overhead exceeds the savings. Biblite embeds a **shared 64 KB static dictionary** inside the client bundle:
+General-purpose compression (Gzip/Deflate) performs poorly on small (< 4 KB) text blocks because the dictionary overhead exceeds the savings. Biblite embeds a **shared 64 KB static dictionary** inside the client bundle (shipped compressed and encrypted under a fixed key, so the bundle holds no readable training text):
 
 1. **Structural & Citation Macro-Tokens (12-bit codes):** Maps all 66 book names, standard chapter:verse citation patterns (`Jn 3:16`, `Rom 8:28`), and recurring theological phrases (*"kingdom of heaven"*, *"according to the Scriptures"*, *"grace and peace"*) to 1.5-byte tokens.
 2. **Morphological Stemming + Subword BPE (Byte-Pair Encoding):** Splits remaining English/target-language words into 4,096 common stems and suffixes.

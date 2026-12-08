@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use manna_core::corpus::{BENCH_FIXTURE_10KB, TRAINING_CORPUS};
-use manna_core::dict::MAX_DICT_BYTES;
+use manna_core::dict::{seal, unseal, MAX_DICT_BYTES};
 use manna_core::{
     compress, decompress, decompress_into_slice, derive_key, pack_frame, pack_frame_with_key,
     unpack_frame, unpack_frame_with_key, CryptoError, FrameError, KdfProfile, FLAG_RAW, RsConfig, RsError,
@@ -324,21 +324,15 @@ fn configurable_rs_overhead_and_c_ffi_roundtrip() {
 
     // Verify C/WASM ABI functions end-to-end
     unsafe {
-        let mut dict_len: usize = 0;
-        let dict_ptr = manna_core::wasm_api::manna_dict_train_default(&mut dict_len);
-        assert!(!dict_ptr.is_null());
-        assert!(dict_len <= MAX_DICT_BYTES);
-
-        let handle = manna_core::wasm_api::manna_dict_load(dict_ptr, dict_len);
+        let handle = manna_core::wasm_api::pad_dict_default();
         assert!(handle >= 1);
-        manna_core::wasm_api::manna_free(dict_ptr, dict_len);
 
         let msg = b"Romans 8:28 and John 3:16: grace and peace through faith in Christ Jesus.";
         let salt = [0x12u8; 16];
         let nonce = [0x34u8; 12];
         let pass = b"wasm-ffi-pass";
         let mut frame_len: usize = 0;
-        let frame_ptr = manna_core::wasm_api::manna_pack_frame(
+        let frame_ptr = manna_core::wasm_api::pad_pack_frame(
             handle,
             msg.as_ptr(),
             msg.len(),
@@ -358,7 +352,7 @@ fn configurable_rs_overhead_and_c_ffi_roundtrip() {
 
         let mut out_hdr = [0u8; 12];
         let mut out_len: usize = 0;
-        let out_ptr = manna_core::wasm_api::manna_unpack_frame(
+        let out_ptr = manna_core::wasm_api::pad_unpack_frame(
             handle,
             frame_ptr,
             frame_len,
@@ -373,9 +367,9 @@ fn configurable_rs_overhead_and_c_ffi_roundtrip() {
         let recovered = std::slice::from_raw_parts(out_ptr, out_len);
         assert_eq!(recovered, msg);
 
-        manna_core::wasm_api::manna_free(frame_ptr, frame_len);
-        manna_core::wasm_api::manna_free(out_ptr, out_len);
-        manna_core::wasm_api::manna_dict_free(handle);
+        manna_core::wasm_api::pad_free(frame_ptr, frame_len);
+        manna_core::wasm_api::pad_free(out_ptr, out_len);
+        manna_core::wasm_api::pad_dict_free(handle);
     }
 }
 
@@ -406,4 +400,18 @@ fn raw_flag_frame_stores_payload_verbatim() {
     let frame = pack_frame(&dict, &bytes, b"pw", &[1; 16], &[2; 12], 7, 3, 3, FLAG_RAW, KdfProfile::FastTest, RsConfig::STANDARD_255_223).unwrap();
     let d = unpack_frame(&dict, &frame, b"pw", KdfProfile::FastTest, RsConfig::STANDARD_255_223, &[]).unwrap();
     assert_eq!((d.plaintext.as_slice(), d.compressed_len, d.header.flags), (bytes.as_slice(), 1000, FLAG_RAW));
+}
+
+/// The shipped dictionary must be exactly the sealed output of training, and unreadable.
+#[test]
+fn shipped_dictionary_matches_training() {
+    let trained = build_test_dict().to_bytes().unwrap();
+    let shipped = StaticDict::default_shipped().expect("shipped dictionary loads").to_bytes().unwrap();
+    assert!(
+        shipped == trained,
+        "src/default_dict.bin is stale: run `cargo run -p manna-cli -- train-dict --sealed --out crates/manna-core/src/default_dict.bin`"
+    );
+    let sealed = seal(&trained);
+    assert!(!sealed.windows(5).any(|w| w == b"Jesus" || w == b"Psalm"));
+    assert_eq!(unseal(&sealed).unwrap(), trained);
 }

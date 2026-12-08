@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 
 use crate::bitstream::{BitReader, BitWriter, CodecError};
 use crate::dict::{
-    citation_abbr_name, citation_full_name, try_match_macro, StaticDict, SYM_BPE_BASE,
+    citation_name, try_match_macro, StaticDict, SYM_BPE_BASE,
     SYM_CIT_ABBR, SYM_CIT_ABBR_CH, SYM_CIT_ABBR_RANGE, SYM_CIT_FULL, SYM_CIT_FULL_CH,
     SYM_CIT_FULL_RANGE, SYM_EOF,
 };
@@ -67,6 +67,7 @@ impl Token {
 
 /// Decodes a citation macro directly into `out` (`Vec<u8>`) without intermediate allocations.
 pub fn decode_citation_into(
+    names: &[(Vec<u8>, Vec<u8>)],
     sym_id: u16,
     reader: &mut BitReader<'_>,
     out: &mut Vec<u8>,
@@ -79,17 +80,12 @@ pub fn decode_citation_into(
         sym_id,
         SYM_CIT_ABBR | SYM_CIT_ABBR_RANGE | SYM_CIT_ABBR_CH
     );
-    let book_name = if is_abbr {
-        citation_abbr_name(book_id)
-    } else {
-        citation_full_name(book_id)
-    }
-    .ok_or(CodecError::InvalidBitstream)?;
+    let book_name = citation_name(names, book_id, is_abbr).ok_or(CodecError::InvalidBitstream)?;
 
     if leading_space {
         out.push(b' ');
     }
-    out.extend_from_slice(book_name.as_bytes());
+    out.extend_from_slice(book_name);
     out.push(b' ');
     push_u8_ascii(chapter, out);
 
@@ -115,6 +111,7 @@ pub fn decode_citation_into(
 
 /// Decodes a citation macro directly into a caller-supplied `&mut [u8]` slice (zero heap allocs).
 pub fn decode_citation_slice(
+    names: &[(Vec<u8>, Vec<u8>)],
     sym_id: u16,
     reader: &mut BitReader<'_>,
     out: &mut [u8],
@@ -128,12 +125,7 @@ pub fn decode_citation_slice(
         sym_id,
         SYM_CIT_ABBR | SYM_CIT_ABBR_RANGE | SYM_CIT_ABBR_CH
     );
-    let book_name = if is_abbr {
-        citation_abbr_name(book_id)
-    } else {
-        citation_full_name(book_id)
-    }
-    .ok_or(CodecError::InvalidBitstream)?;
+    let book_name = citation_name(names, book_id, is_abbr).ok_or(CodecError::InvalidBitstream)?;
 
     let push_byte = |b: u8, out: &mut [u8], pos: &mut usize| -> Result<(), CodecError> {
         if *pos >= out.len() {
@@ -156,7 +148,7 @@ pub fn decode_citation_slice(
     if leading_space {
         push_byte(b' ', out, pos)?;
     }
-    push_slice(book_name.as_bytes(), out, pos)?;
+    push_slice(book_name, out, pos)?;
     push_byte(b' ', out, pos)?;
     push_u8_ascii_slice(chapter, out, pos)?;
 
@@ -237,7 +229,7 @@ fn parse_u8_nonzero(slice: &[u8]) -> Option<(u8, usize)> {
 }
 
 /// Attempts to match `[ ]?<BookName|BookAbbr> <Ch>(:<V1>(-<V2>)?)?` at the start of `slice`.
-pub(crate) fn try_match_citation(slice: &[u8]) -> Option<(Token, usize)> {
+pub(crate) fn try_match_citation(names: &[(Vec<u8>, Vec<u8>)], slice: &[u8]) -> Option<(Token, usize)> {
     if slice.is_empty() {
         return None;
     }
@@ -255,8 +247,7 @@ pub(crate) fn try_match_citation(slice: &[u8]) -> Option<(Token, usize)> {
     let mut best_book: Option<(u8, bool, usize)> = None; // (book_id, is_abbr, name_len)
 
     for id in 0..68u8 {
-        if let Some(name) = citation_full_name(id) {
-            let nb = name.as_bytes();
+        if let Some(nb) = citation_name(names, id, false) {
             if rest.len() > nb.len() && rest.starts_with(nb) && rest[nb.len()] == b' ' {
                 let replace = match best_book {
                     None => true,
@@ -270,8 +261,7 @@ pub(crate) fn try_match_citation(slice: &[u8]) -> Option<(Token, usize)> {
     }
 
     for id in 0..72u8 {
-        if let Some(abbr) = citation_abbr_name(id) {
-            let ab = abbr.as_bytes();
+        if let Some(ab) = citation_name(names, id, true) {
             if rest.len() > ab.len() && rest.starts_with(ab) && rest[ab.len()] == b' ' {
                 let replace = match best_book {
                     None => true,
@@ -397,7 +387,7 @@ pub fn tokenize(dict: &StaticDict, input: &[u8]) -> Vec<Token> {
         }
 
         // 1. Check citation macro pattern (`Book Ch:Vs`, `Abbr Ch:V1-V2`, etc.).
-        if let Some((cit_tok, len)) = try_match_citation(&input[i..]) {
+        if let Some((cit_tok, len)) = try_match_citation(&dict.citations, &input[i..]) {
             flush_raw(&input[raw_start..i], &mut span_syms);
             flush_span(&mut span_syms, &mut out);
             out.push(cit_tok);
@@ -577,7 +567,7 @@ mod tests {
 
     #[test]
     fn citation_matching_patterns() {
-        let (tok, len) = try_match_citation(b"Romans 8:28 and").unwrap();
+        let (tok, len) = try_match_citation(&crate::dict::default_citations(), b"Romans 8:28 and").unwrap();
         assert_eq!(len, 11);
         assert_eq!(
             tok,
@@ -591,9 +581,9 @@ mod tests {
             }
         );
 
-        assert!(try_match_citation(b" (Rom 8:1-4)").is_none());
-        assert!(try_match_citation(b"(Rom 8:1-4)").is_none());
-        let (tok2, len2) = try_match_citation(b" Rom 8:1-4)").unwrap();
+        assert!(try_match_citation(&crate::dict::default_citations(), b" (Rom 8:1-4)").is_none());
+        assert!(try_match_citation(&crate::dict::default_citations(), b"(Rom 8:1-4)").is_none());
+        let (tok2, len2) = try_match_citation(&crate::dict::default_citations(), b" Rom 8:1-4)").unwrap();
         assert_eq!(len2, 10);
         assert_eq!(
             tok2,
@@ -607,7 +597,7 @@ mod tests {
             }
         );
 
-        let (tok3, len3) = try_match_citation(b" 1 Cor 13:4-7.").unwrap();
+        let (tok3, len3) = try_match_citation(&crate::dict::default_citations(), b" 1 Cor 13:4-7.").unwrap();
         assert_eq!(len3, 13);
         assert_eq!(
             tok3,
