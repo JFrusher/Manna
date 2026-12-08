@@ -42,8 +42,9 @@ def spam(ch, T=3):
                 if flip: d = -d[::-1, ::-1]
                 a, b, c = (np.clip(t, -T, T) + T for t in trip(d))
                 idx = (a * (2 * T + 1) + b) * (2 * T + 1) + c
-                h = np.bincount(idx.ravel(), minlength=(2 * T + 1) ** 3).astype(float)
-                acc += h / h.sum()
+                h = np.bincount(idx.ravel(), minlength=(2 * T + 1) ** 3).astype(float).reshape(-1, 2 * T + 1)
+                pairs = h.sum(axis=1, keepdims=True)  # Markov: P(d3 | d1, d2), not the joint frequency
+                acc += np.divide(h, pairs, out=np.zeros_like(h), where=pairs > 0).ravel()
         out.append(acc / 4)
     return np.concatenate(out)
 
@@ -111,7 +112,7 @@ def p_e(cover, stego):
 
 def main():
     d = Path(sys.argv[1])
-    stems = sorted({p.name.split(".")[0] for p in d.glob("*.cover.png")}, key=int)
+    stems = sorted(p.name[: -len(".cover.png")] for p in d.glob("*.cover.png"))
     load = lambda name: np.asarray(Image.open(d / name).convert("RGB"))
     rgb_spam = lambda rgb: np.concatenate([spam(rgb[..., 0]), spam(rgb[..., 1])])
     luma = lambda name: np.asarray(Image.open(d / name).convert("YCbCr"))[..., 0].astype(float)

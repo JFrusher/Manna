@@ -207,10 +207,13 @@ for (const [weak, why] of [["grace and peace to you", /words from the built-in l
   await page.waitForFunction((re) => new RegExp(re).test(document.getElementById("syncNote").textContent), why.source);
   assert.ok(await page.isHidden("#app"), `weak key "${weak}" must not unlock`);
 }
+await page.fill("#syncKey", "");
 await page.click("#genBtn");
-await page.waitForFunction(() => document.getElementById("syncKey").value.split(" ").length === 5);
-await page.click("#settingsForm button[value=cancel]");
-await unlock("Water  Harbor quiet olive valley");
+await page.waitForFunction(() => new Set(document.getElementById("syncKey").value.split(" ").filter(Boolean)).size === 5);
+await page.click("#syncBtn");
+await page.waitForSelector("#app:not(.hidden)"); // the generated key is accepted
+await purge();
+await unlock("Water  Harbor quiet olive valley"); // valid, but not the sender's key
 await page.setInputFiles("#files", carriers);
 await page.waitForFunction(() => /carrier\(s\) opened/.test(document.getElementById("scanLog").textContent), null, { timeout: 60000 });
 assert.match(await page.textContent("#scanLog"), /^Nothing opened with this sync key\. .*0 carrier\(s\) opened · 3 with nothing/);

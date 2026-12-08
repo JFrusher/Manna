@@ -34,11 +34,19 @@ fn main() {
         let rgb = dec.decode().unwrap();
         let info = dec.info().unwrap();
         let (w, h) = (info.width as u32, info.height as u32);
-        let cover: Vec<u8> = rgb.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+        let cover: Vec<u8> = match info.pixel_format {
+            jpeg_decoder::PixelFormat::RGB24 => rgb.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+            jpeg_decoder::PixelFormat::L8 => rgb.iter().flat_map(|&v| [v, v, v, 255]).collect(),
+            other => panic!("{stem}: unsupported JPEG pixel format {other:?}"),
+        };
+        let full = lsb::capacity_bits(&cover, w, h).unwrap() / 8;
+        if full < 510 {
+            println!("{stem}: skipped, PNG capacity {full} B is below the 510 B test payload");
+            continue;
+        }
         let out = |name: &str, bytes: Vec<u8>| std::fs::write(format!("{dst}/{stem}.{name}"), bytes).unwrap();
 
         out("cover.png", manna_core::png::encode(w, h, &cover).unwrap());
-        let full = lsb::capacity_bits(&cover, w, h).unwrap() / 8;
         for (label, n) in [("lsb_small.png", 510), ("lsb_full.png", full)] {
             let mut stego = cover.clone();
             lsb::embed(&key, &mut stego, w, h, &random_bytes(n, i as u32 * 7 + n as u32)).unwrap();

@@ -115,7 +115,7 @@ Plan the garden beds **before** March.</textarea>
   </main>
 
   <main id="relay" class="hidden compose">
-    <p class="muted small">Write or paste Markdown. It is compressed, encrypted with the session key and split across the cover files you choose. JPEG photos survive messaging-app re-compression and voice memos survive MP3 or AAC transcoding (not Opus voice notes); PNG covers need lossless transfer (send as file). Voice memos come out as WAV files, which phones rarely record: send them as files and expect them to look unusual.</p>
+    <p class="muted small">Write or paste Markdown. It is compressed, encrypted with the session key and split across the cover files you choose. Use a PNG cover and send the result as a file whenever you can. JPEG photos survive messaging-app re-compression, but a JPEG carrier can be detected by someone who studies this app, so use JPEG only when a messaging app is the only way to send. Voice memos survive MP3 or AAC transcoding (not Opus voice notes). Voice memos come out as WAV files, which phones rarely record: send them as files and expect them to look unusual.</p>
     <textarea id="composeText" aria-label="Text to relay" placeholder="# Title&#10;&#10;Text…"></textarea>
     <p><label>Cover files <input type="file" id="covers" multiple accept="image/png,image/jpeg,image/webp,image/bmp,audio/*,.wav,.mp3,.m4a"></label></p>
     <p><label><input type="checkbox" id="parity"> Use the last cover as a parity file, so any one file can go missing</label></p>
@@ -290,8 +290,14 @@ function renderPad() {
 $("padText").addEventListener("input", renderPad);
 renderPad();
 $("settingsBtn").onclick = () => { $("syncNote").textContent = ""; $("syncKey").type = "password"; $("settings").showModal(); };
+/* A New key result is dropped if the user typed or closed Settings while it was being made. */
+let keyRequest = 0;
+$("syncKey").addEventListener("input", () => keyRequest++);
+$("settings").addEventListener("close", () => keyRequest++);
 $("genBtn").onclick = async () => {
+  const id = ++keyRequest;
   const { core } = await loadCore();
+  if (id !== keyRequest) return;
   $("syncKey").value = dec.decode(core.keyNew());
   $("syncKey").type = "text";
   $("syncNote").textContent = "Share this key with the other person in person. Anyone who has it can read what you send.";
@@ -714,6 +720,7 @@ function exifSegment(exif, width, height) {
   ifd0 = set(ifd0, 0x8769, 4, 0); /* offset filled in below */
   const size = (ifd) => 2 + ifd.length * 12 + 4 + ifd.reduce((n, e) => n + (e[3].length > 4 ? e[3].length + (e[3].length & 1) : 0), 0);
   const subAt = 8 + size(ifd0), tiffLen = subAt + size(sub);
+  if (8 + tiffLen > 0xffff) return null; /* too big for one APP1 segment: the output ships without EXIF */
   ifd0 = set(ifd0, 0x8769, 4, subAt);
   const buf = new Uint8Array(10 + tiffLen), dv = new DataView(buf.buffer), T = 10;
   buf.set([0xff, 0xe1]); dv.setUint16(2, 8 + tiffLen);
@@ -736,11 +743,12 @@ function exifSegment(exif, width, height) {
 }
 /* Swaps the encoder's APP0/APP1 headers for the cover's EXIF; a cover without EXIF keeps the encoder's JFIF header. */
 async function withExif(blob, width, height, exif) {
-  if (!exif) return blob;
+  const segment = exif && exifSegment(exif, width, height);
+  if (!segment) return blob;
   const jpeg = new Uint8Array(await blob.arrayBuffer());
   let o = 2;
   while (jpeg[o] === 0xff && (jpeg[o + 1] === 0xe0 || jpeg[o + 1] === 0xe1)) o += 2 + ((jpeg[o + 2] << 8) | jpeg[o + 3]);
-  return new Blob([jpeg.subarray(0, 2), exifSegment(exif, width, height), jpeg.subarray(o)], { type: "image/jpeg" });
+  return new Blob([jpeg.subarray(0, 2), segment, jpeg.subarray(o)], { type: "image/jpeg" });
 }
 
 async function encodeImage(img, kind) {
@@ -791,7 +799,7 @@ $("makeBtn").onclick = async () => {
       const name = coverName(carrier.kind), li = document.createElement("li"), a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download = a.textContent = name;
-      li.append(a, ` — ${label}, ${frame.length} B payload`);
+      li.append(a, ` — ${label}, ${frame.length} B payload`, carrier.kind === "jpeg" ? " · JPEG carriers can be detected; send a PNG as a file if you can" : "");
       $("outputs").append(li);
     }
     log.textContent = `Done. ${covers.length} carrier(s) ready to save.`;
