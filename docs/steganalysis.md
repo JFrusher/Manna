@@ -44,7 +44,7 @@ SPA is built for replacement, so a low SPA reading on a matching engine is expec
 
 **Classifier.** Shrinkage LDA on standardised features, with 10-fold cross-validation grouped by photo, so a photo's cover and stego versions are never split between training and test.
 
-**Score.** P_E is the error rate with equal priors. A P_E of 0.5 means the detector is guessing; 0 means it catches every file.
+**Score.** P_E is the average of the false-alarm rate and the miss rate (one minus balanced accuracy). A P_E of 0.5 means the detector is guessing; 0 means it catches every file.
 
 **Positive control.** Random ±1 changes carrying 0.4 bits per R and G sample. This checks that the pipeline can detect a known-detectable embedding with only 71 photos.
 
@@ -53,15 +53,15 @@ SPA is built for replacement, so a low SPA reading on a matching engine is expec
 | Embedding | Payload on a 1024×768 photo | Detector | P_E |
 | --- | --- | --- | --- |
 | Positive control | ±1 at 0.4 bits per R/G sample | SPAM | 0.000 ± 0.000 |
-| PNG engine | 510 B (a 2 KB text frame) | SPAM | **0.500** ± 0.000 |
-| PNG engine | 14.7 KB (full capacity, 0.15 bpp) | SPAM | **0.331** ± 0.056 |
+| PNG engine | 510 B (a 2 KB text frame) | SPAM | **0.493** ± 0.021 |
+| PNG engine | 14.7 KB (full capacity, 0.15 bpp) | SPAM | **0.330** ± 0.112 |
 | JPEG engine (QIM) | 384 B (full capacity) | DCTR | **0.007** ± 0.021 |
 
 ## What this means
 
 **PNG, typical message: not detected.** With a 2 KB text frame, the trained detector is at chance.
 
-**PNG, full carrier: partly detected.** The detector is right about two times in three. That is far from reliable on one file, but an attacker scanning many files would flag full carriers more often than clean ones. Splitting long texts across more covers keeps each one near the typical-message case.
+**PNG, full carrier: partly detected.** The detector's balanced accuracy is about two-thirds: averaged over clean and full files, it labels about two in three correctly. That does not mean it catches two in three carriers; the split between missed carriers and false alarms is not reported here. That is far from reliable on one file, but an attacker scanning many files would flag full carriers more often than clean ones. Splitting long texts across more covers keeps each one near the typical-message case.
 
 **JPEG: detected.** DCTR separates QIM carriers from clean photos almost perfectly. The quantisation step (Δ = 40) is what makes the message survive re-compression at Q75, and it is also what DCTR sees. At this photo size, full capacity is 384 B, smaller than a 2 KB text frame (510 B). In practice every JPEG carrier is at or near full capacity, so **JPEG carriers should be treated as detectable** by an attacker who trains on this engine. Making QIM survive re-compression without leaving this signature is open work.
 
