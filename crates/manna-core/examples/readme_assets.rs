@@ -7,6 +7,7 @@ use manna_core::{compress, derive_stego_key, pack_frame, png, KdfProfile, RsConf
 
 fn main() {
     let out = std::path::PathBuf::from(std::env::args().nth(1).expect("usage: readme_assets <out-dir>"));
+    std::fs::create_dir_all(&out).unwrap();
     let root = env!("CARGO_MANIFEST_DIR");
     let text = std::fs::read(format!("{root}/../../docs/assets/psalm23.md")).unwrap();
     let jpg = std::fs::read(format!("{root}/tests/fixtures/sunrise.jpg")).unwrap();

@@ -282,6 +282,7 @@ python3 docs/assets/src/figure_hidden.py /tmp/raw docs/assets
 ```
 
 ```bash
+cp /tmp/raw/stats.json docs/assets/src/stats.json
 node docs/assets/src/svg.mjs docs/assets/src/stats.json docs/assets
 ```
 
@@ -293,7 +294,7 @@ python3 docs/assets/src/zoom_gif.py /tmp/raw docs/assets
 node web/build.mjs && node docs/assets/src/demo.mjs
 ```
 
-The first command embeds `docs/assets/psalm23.md` into the NASA sunrise photo and writes the numbers the diagrams use (`stats.json`, which `figure_hidden.py` and `svg.mjs` read). The figure and GIF scripts need Pillow and ffmpeg. The last command drives the built app in Chromium to record the phone screens and the demo GIF.
+The first command embeds `docs/assets/psalm23.md` into the NASA sunrise photo and writes the numbers the diagrams use (`stats.json`, which `figure_hidden.py` and `svg.mjs` read). The figure and GIF scripts need Pillow, ffmpeg and the Liberation and DejaVu fonts at their Debian paths under `/usr/share/fonts/truetype/` (`apt install fonts-liberation fonts-dejavu-core`). The last command drives the built app in Chromium to record the phone screens and the demo GIF.
 
 ## Repository layout
 
